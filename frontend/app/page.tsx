@@ -22,6 +22,7 @@ import type { ChatDataTypes, PanelInstance } from '@/lib/panel-events'
 import { cleanEscapedText } from '@/lib/panel-events'
 import { useLanguage } from '@/components/language-context'
 import { useSpeech } from '@/lib/use-speech'
+import { VoicePicker } from '@/components/voice-picker'
 import { DashboardLayout } from '@/components/dashboard-layout'
 import { Markdown } from '@/components/markdown'
 import { PanelPane } from '@/components/panel/panel-components'
@@ -583,16 +584,21 @@ function ChatView({
     <DashboardLayout
       title="Chat"
       actions={
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button variant="ghost" size="icon" onClick={startNewSession} disabled={streaming}>
-                <MessageSquarePlusIcon />
-              </Button>
-            }
-          />
-          <TooltipContent>New session</TooltipContent>
-        </Tooltip>
+        <>
+          {/* Speech voice: sits beside "New session" in the top bar; picking a
+              voice previews it audibly and persists it per language. */}
+          <VoicePicker lang={targetLanguage} />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant="ghost" size="icon" onClick={startNewSession} disabled={streaming}>
+                  <MessageSquarePlusIcon />
+                </Button>
+              }
+            />
+            <TooltipContent>New session</TooltipContent>
+          </Tooltip>
+        </>
       }
     >
       <div className="relative flex h-full w-full flex-col">

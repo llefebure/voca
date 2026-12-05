@@ -724,9 +724,9 @@ async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
 
 @pytest.mark.asyncio
 async def test_onboarding_start_picks_the_language(client, fake_supabase):
-    """A first pick writes the pointer, creates the guided conversation and
-    writes the opener as a tutor transcript row (restore plays it first)."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    """A first pick stamps the language row (practice stamp) and creates the
+    guided conversation + opener transcript. The pointer does NOT move here:
+    it switches at completion, so an abandoned pick strands nobody."""
     response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
     assert response.status_code == 200
     body = response.json()
@@ -734,10 +734,7 @@ async def test_onboarding_start_picks_the_language(client, fake_supabase):
     assert body["language"] == "es"
     assert "Why are you learning Spanish?" in body["greeting"]
 
-    # The pointer + practiced-language stamp went down with the pick.
-    assert fake_supabase.updated_rows("profiles") == [
-        {"values": {"target_language": "es"}, "filters": {"id": "user-1"}}
-    ]
+    assert fake_supabase.updated_rows("profiles") == []
     upserts = fake_supabase.upserted_rows("user_languages")
     assert upserts == [
         {
@@ -808,12 +805,46 @@ async def test_onboarding_start_accepts_a_bodyless_rejoin(client, fake_supabase)
 
 
 @pytest.mark.asyncio
-async def test_onboarding_start_rejects_completed_onboarding(client, fake_supabase):
-    fake_supabase.results[("profiles", "select")] = [
-        {"id": "user-1", "target_language": "es", "onboarded_at": "2026-03-01T10:00:00Z"}
+async def test_onboarding_start_rejects_an_already_onboarded_language(client, fake_supabase):
+    """One guided conversation per language: the picker never offers an
+    onboarded language, and the endpoint 409s if asked anyway."""
+    fake_supabase.results[("user_languages", "select")] = [
+        {"onboarded_at": "2026-03-01T10:00:00Z"}
     ]
     response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
     assert response.status_code == 409
+    assert fake_supabase.inserted_rows("sessions") == []
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_onboards_a_new_language_after_completion(client, fake_supabase):
+    """The add-mode flow: a fully onboarded user picks a second language and
+    gets its own guided conversation — without touching the profile pointer
+    (which moves at completion) and without re-running the other language."""
+    fake_supabase.results[("user_languages", "select")] = []  # fr not onboarded yet
+    response = await client.post("/onboarding/start", json={"language": "fr"}, headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "session_id": body["session_id"],
+        "language": "fr",
+        "kind": "onboarding",
+        "greeting": body["greeting"],
+    }
+    assert "Why are you learning French?" in body["greeting"]
+    assert fake_supabase.updated_rows("profiles") == []
+    assert fake_supabase.inserted_rows("sessions") == [
+        {"user_id": "user-1", "status": "active", "language": "fr", "kind": "onboarding"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_bodyless_without_open_session_is_404(client, fake_supabase):
+    """A bodyless call is rejoin-only: with no open guided conversation there
+    is nothing to resume — the /onboarding page falls back to its pick step
+    (completed users land there legitimately to add a language)."""
+    response = await client.post("/onboarding/start", headers=AUTH)
+    assert response.status_code == 404
     assert fake_supabase.inserted_rows("sessions") == []
 
 
@@ -840,11 +871,17 @@ async def test_end_session_finalizes_onboarding_without_the_analyst(
     response = await client.post("/sessions/end", json={"session_id": "sess-1"}, headers=AUTH)
     assert response.status_code == 200
     assert response.json() == {"status": "session ended", "recap": None, "new_cards_count": 0}
-    # Onboarding state finalized: the stamp + closing the conversation.
+    # Onboarding state finalized: the per-language stamp + global stamp + the
+    # pointer moving to the session's language (only moved at completion).
     profile_updates = fake_supabase.updated_rows("profiles")
     assert len(profile_updates) == 1
     assert profile_updates[0]["values"]["onboarded_at"]
+    assert profile_updates[0]["values"]["target_language"] == "es"
     assert fake_supabase.updated_rows("profiles")[0]["filters"] == {"id": "user-1"}
+    upserts = fake_supabase.upserted_rows("user_languages")
+    assert upserts == [
+        {"user_id": "user-1", "language": "es", "onboarded_at": upserts[0]["onboarded_at"]}
+    ]
     session_updates = fake_supabase.updated_rows("sessions")
     assert any(update["values"].get("status") == "completed" for update in session_updates)
     assert fake_supabase.inserted_rows("cards") == []

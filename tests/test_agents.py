@@ -415,7 +415,8 @@ def test_onboarding_prompt_covers_the_guide_script_and_language():
     assert "LEARNER PROFILE" in prompt
     assert "Spanish" in prompt
     # The proactive script: topics in order, the finish tool, the memory seed.
-    assert "GOALS" in prompt and "INTERESTS" in prompt and "LEVEL" in prompt
+    assert "HISTORY" in prompt and "GOALS" in prompt and "INTERESTS" in prompt
+    assert "ANYTHING ELSE" in prompt
     assert "finish_onboarding" in prompt
     assert "write_memory" in prompt
 

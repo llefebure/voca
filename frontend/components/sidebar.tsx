@@ -13,13 +13,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Languages,
   LogOut,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuGroup, DropdownMenuLabel } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { useLanguage } from "@/components/language-context"
-import { SUPPORTED_LANGUAGES, languageName } from "@/lib/languages"
+import { languageName } from "@/lib/languages"
 import { supabase } from "@/lib/supabase"
 import { useRouter } from "next/navigation"
 
@@ -35,12 +36,7 @@ export function Sidebar() {
   const [isCollapsed, setIsCollapsed] = React.useState(false)
   const pathname = usePathname()
   const router = useRouter()
-  const { activeLanguage, practicedLanguages, toggleLanguage } = useLanguage()
-
-  // The dropdown lists languages the user has practiced. Supported languages
-  // without a row yet stay selectable.
-  const practiced = new Set(practicedLanguages.map((row) => row.language))
-  const supportedNotPracticed = SUPPORTED_LANGUAGES.filter((lang) => !practiced.has(lang.code))
+  const { activeLanguage, onboardedLanguages, toggleLanguage } = useLanguage()
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
@@ -90,20 +86,24 @@ export function Sidebar() {
           {/* GroupLabel requires a Group ancestor (Base UI contract). */}
           <DropdownMenuGroup>
             <DropdownMenuLabel>Target language</DropdownMenuLabel>
-            {practicedLanguages.map((row) => (
+            {/* Only onboarded languages are switchable — every language gets
+                its own guided onboarding, so anything else isn't here yet. */}
+            {onboardedLanguages.map((row) => (
               <DropdownMenuCheckboxItem
                 key={row.language}
                 checked={row.language === activeLanguage}
-                onSelect={() => void toggleLanguage(row.language)}
+                onCheckedChange={() => void toggleLanguage(row.language)}
               >
                 {languageName(row.language)}
               </DropdownMenuCheckboxItem>
             ))}
-            {supportedNotPracticed.map((lang) => (
-              <DropdownMenuItem key={lang.code} onSelect={() => void toggleLanguage(lang.code)}>
-                {lang.name}
-              </DropdownMenuItem>
-            ))}
+            <DropdownMenuSeparator />
+            {/* Adding a language runs its own guided onboarding; on completion
+                the pointer moves and the language appears above. */}
+            <DropdownMenuItem onClick={() => router.push("/onboarding")}>
+              <Languages className="size-4" />
+              Add new language…
+            </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>

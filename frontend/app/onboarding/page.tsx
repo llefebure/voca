@@ -9,10 +9,8 @@ import { useRouter } from 'next/navigation'
 import { LanguagesIcon, ChevronRight, CheckCircle } from 'lucide-react'
 import { toast } from '@/components/ui/toast'
 import { BACKEND_URL } from '@/lib/api'
-import {
-  SUPPORTED_LANGUAGES,
-  UPCOMING_LANGUAGES,
-} from '@/lib/languages'
+import { SUPPORTED_LANGUAGES, UPCOMING_LANGUAGES } from '@/lib/languages'
+import { useLanguage } from '@/components/language-context'
 import {
   Dialog,
   DialogContent,
@@ -22,12 +20,18 @@ import {
 import { OnboardingChat } from '@/components/onboarding/onboarding-chat'
 
 /**
- * The first-run onboarding: a language pick, then the guided conversation in
+ * Per-language onboarding: a language pick, then the guided conversation in
  * its own modal on this page — visually distinct from the regular chats. The
- * modal only ever leaves for the app via the conversation's own conclusion
- * ("Start chatting"); a pending learner who dismisses it lands on '/' and is
- * gated straight back here, where the mount check rejoins the open
- * conversation.
+ * page serves the first run ("Welcome to Voca": no language onboarded yet)
+ * and the add-flow opened from the sidebar's "Add new language…" equally; a
+ * completed user who ends up here legitimately picks their next language.
+ *
+ * The modal only ever leaves for the app via the conversation's own
+ * conclusion ("Start chatting"): completing stamps the per-language onboarding
+ * (user_languages.onboarded_at), moves the pointer to the new language, and
+ * the context refresh makes it appear in the sidebar picker. A pending
+ * learner who dismisses the modal lands on '/' and is gated straight back
+ * here, where the mount check rejoins the open conversation.
  */
 export default function OnboardingPage() {
   const [selected, setSelected] = useState<string | null>(null)
@@ -37,28 +41,11 @@ export default function OnboardingPage() {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [language, setLanguage] = useState<string | null>(null)
   const router = useRouter()
+  const { onboardedLanguages, refresh } = useLanguage()
 
-  const rejoin = async (accessToken: string | undefined) => {
-    // Already picked? Rejoin the open guided conversation (idempotent POST,
-    // deliberately with no body) instead of re-showing the picker.
-    const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-    })
-    if (!response.ok) {
-      // 409 = concluded meanwhile (or transient failure) — the app can
-      // decide on the next '/' visit; don't loop on a failed read.
-      router.replace('/')
-      return
-    }
-    const data = (await response.json()) as { session_id: string; language?: string }
-    setSessionId(data.session_id)
-    setLanguage(data.language ?? null)
-    setPhase('chat')
-  }
+  const onboarded = new Set(onboardedLanguages.map((row) => row.language))
+  const available = SUPPORTED_LANGUAGES.filter((lang) => !onboarded.has(lang.code))
+  const isFirstRun = onboardedLanguages.length === 0
 
   useEffect(() => {
     const checkProfile = async () => {
@@ -68,25 +55,34 @@ export default function OnboardingPage() {
           router.push('/auth')
           return
         }
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('target_language, onboarded_at')
-          .eq('id', user.id)
-          .maybeSingle()
-        if (profile?.onboarded_at) router.replace('/')
-        else if (profile?.target_language) {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession()
-          setLanguage(profile.target_language)
-          await rejoin(session?.access_token)
+        // Rejoin first: a bodyless POST /onboarding/start resumes any open
+        // guided conversation (a reloaded first-run, or an in-flight pick
+        // from the add-flow) and never creates one. 404 = nothing open →
+        // the picker (also where completed users land to add a language).
+        const { data: { session } } = await supabase.auth.getSession()
+        const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session?.access_token}`,
+            'Content-Type': 'application/json',
+          },
+        })
+        if (response.ok) {
+          const data = (await response.json()) as { session_id: string; language?: string }
+          setSessionId(data.session_id)
+          setLanguage(data.language ?? null)
+          setPhase('chat')
+          return
         }
+        setPhase('pick')
       } catch (error) {
         console.error('Error checking the signed-in user:', error)
+        // A failed check must not lock the learner out: the picker restarts
+        // cleanly (an open conversation rejoins through start-with-language).
+        setPhase('pick')
       }
     }
     checkProfile()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router])
 
   const start = async () => {
@@ -104,8 +100,14 @@ export default function OnboardingPage() {
       })
       if (!response.ok) {
         if (response.status === 409) {
-          // Onboarding concluded while the picker was open — nothing to pick.
-          router.replace('/')
+          // That language onboarded meanwhile (raced from elsewhere) — the
+          // list of offers is stale; refresh the context and stay here.
+          toast({
+            title: 'Already onboarded',
+            description: 'That language is in your list — pick a different one.',
+            type: 'error',
+          })
+          void refresh()
           return
         }
         const detail = (await response.json().catch(() => null)) as { detail?: string } | null
@@ -132,47 +134,67 @@ export default function OnboardingPage() {
     }
   }
 
+  const finishAndLeave = () => {
+    // The completed language just appeared server-side; refresh the context
+    // so the sidebar picker lists it as soon as we land on the chat.
+    void refresh()
+    router.replace('/')
+  }
+
+  const heading = isFirstRun ? 'Welcome to Voca' : 'Add a language'
+  const question = isFirstRun ? 'What do you want to learn first?' : 'What next?'
+
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-xl shadow-xl border-none bg-card">
+      {/* overflow-hidden clips the square primary header to the card's own
+          rounded corners (top included). */}
+      <Card className="w-full max-w-xl overflow-hidden shadow-xl border-none bg-card">
         <div className="bg-primary p-8 text-primary-foreground text-center">
           <div className="mx-auto w-14 h-14 rounded-full bg-primary-foreground/15 flex items-center justify-center mb-3">
             <LanguagesIcon className="h-7 w-7" />
           </div>
-          <h1 className="text-3xl font-bold">Welcome to Voca</h1>
+          <h1 className="text-3xl font-bold">{heading}</h1>
         </div>
 
         <CardContent className="p-8">
           <div className="space-y-6">
-            <div className="space-y-3">
-              <Label>What do you want to learn first?</Label>
-              <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Target language">
-                {SUPPORTED_LANGUAGES.map((lang) => (
-                  <Button
-                    key={lang.code}
-                    variant={selected === lang.code ? 'default' : 'outline'}
-                    className="h-12 text-lg"
-                    onClick={() => setSelected(lang.code)}
-                  >
-                    {selected === lang.code && <CheckCircle className="mr-2 h-5 w-5" />}
-                    {lang.name}
-                  </Button>
-                ))}
-                {UPCOMING_LANGUAGES.map((name) => (
-                  <Button key={name} variant="outline" disabled className="h-12 text-lg">
-                    {name}
-                    <span className="ml-2 text-xs text-muted-foreground">Coming soon</span>
-                  </Button>
-                ))}
+            {available.length > 0 ? (
+              <div className="space-y-3">
+                <Label>{question}</Label>
+                <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Target language">
+                  {available.map((lang) => (
+                    <Button
+                      key={lang.code}
+                      variant={selected === lang.code ? 'default' : 'outline'}
+                      className="h-12 text-lg"
+                      onClick={() => setSelected(lang.code)}
+                    >
+                      {selected === lang.code && <CheckCircle className="mr-2 h-5 w-5" />}
+                      {lang.name}
+                    </Button>
+                  ))}
+                  {UPCOMING_LANGUAGES.map((name) => (
+                    <Button key={name} variant="outline" disabled className="h-12 text-lg">
+                      {name}
+                      <span className="ml-2 text-xs text-muted-foreground">Coming soon</span>
+                    </Button>
+                  ))}
+                </div>
+                <Button
+                  className="w-full h-12 rounded-xl text-lg"
+                  disabled={!selected || submitting}
+                  onClick={() => void start()}
+                >
+                  {submitting ? 'Setting up…' : 'Continue'} <ChevronRight className="ml-2 h-5 w-5" />
+                </Button>
               </div>
-            </div>
-            <Button
-              className="w-full h-12 rounded-xl text-lg"
-              disabled={!selected || submitting}
-              onClick={() => void start()}
-            >
-              {submitting ? 'Setting up…' : 'Continue'} <ChevronRight className="ml-2 h-5 w-5" />
-            </Button>
+            ) : (
+              <p className="text-center text-muted-foreground">
+                {
+                  'You have onboarded every supported language — new ones are coming soon.'
+                }
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -198,7 +220,7 @@ export default function OnboardingPage() {
               <OnboardingChat
                 sessionId={sessionId}
                 language={language ?? 'es'}
-                onDone={() => router.replace('/')}
+                onDone={finishAndLeave}
               />
             </div>
           </DialogContent>

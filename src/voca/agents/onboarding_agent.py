@@ -96,6 +96,6 @@ def onboarding_greeting(language: str | None) -> str:
     """The conversation's opening line, written into the transcript at session
     creation (the learner sees and hears it before saying anything)."""
     return (
-        "Hi! I'm Voca — before we start practicing, let's get to know each other a bit. "
+        "Let's get to know your goals and interests. "
         f"Why are you learning {language_name(language)}?"
     )

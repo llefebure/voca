@@ -2,6 +2,9 @@
 
 import * as React from 'react'
 
+import { DEFAULT_LANGUAGE } from '@/lib/languages'
+import { getVoicePref } from '@/lib/voice-pref'
+
 const MUTED_STORAGE_KEY = 'voca-tts-muted'
 
 // The muted preference lives in localStorage, an external store. Toggling in
@@ -26,7 +29,10 @@ function readMutedSnapshot(): boolean {
  * Speech playback for tutor messages: auto-speaks each finished reply (unless
  * muted), can replay a specific message, and stops whatever is playing.
  * Audio streams through the /api/tts proxy and plays via an `Audio` element;
- * the target language selects the model/voice (see lib/languages.ts).
+ * the target language selects the model/voice (see lib/languages.ts) and the
+ * user's per-language voice pick rides along (see lib/voice-pref.ts). `speak`
+ * takes `{ voice, force }` options: a forced call plays even while muted
+ * (voice-picker previews).
  */
 export function useSpeech() {
   // Read localStorage through useSyncExternalStore so no server/client branch
@@ -50,14 +56,26 @@ export function useSpeech() {
   }, [])
 
   const speak = React.useCallback(
-    async (id: string, text: string, lang?: string) => {
-      if (muted || !text.trim()) return
+    async (
+      id: string,
+      text: string,
+      lang?: string,
+      options?: { voice?: string; force?: boolean },
+    ) => {
+      if (!text.trim()) return
+      // Auto-speech respects the mute toggle; explicit previews (voice picker)
+      // play regardless — the user asked for audio right now.
+      if (muted && !options?.force) return
       stop()
       try {
         const response = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, lang }),
+          body: JSON.stringify({
+            text,
+            lang,
+            voice: options?.voice ?? getVoicePref(lang ?? DEFAULT_LANGUAGE),
+          }),
         })
         if (!response.ok) return
         const blob = await response.blob()

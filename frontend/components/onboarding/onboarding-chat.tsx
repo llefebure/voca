@@ -13,6 +13,7 @@ import {
 
 import { supabase } from '@/lib/supabase'
 import { languageName } from '@/lib/languages'
+import { BACKEND_URL } from '@/lib/api'
 import type { ChatDataTypes } from '@/lib/panel-events'
 import { useSpeech } from '@/lib/use-speech'
 import { Markdown } from '@/components/markdown'
@@ -76,6 +77,13 @@ export function OnboardingChat({
   const [input, setInput] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
   const lastSpokenRef = React.useRef<string | null>(null)
+  // The restore effect reads `speak` without depending on it: a fresh speak
+  // identity (a mute toggle) must not re-run the restore or re-speak the
+  // opener. Ref-write lives in an effect (refs are not writable during render).
+  const speakRef = React.useRef(speak)
+  React.useEffect(() => {
+    speakRef.current = speak
+  }, [speak])
   // Synchronous guard for Enter-key double submits: state alone can lag one render.
   const submittingRef = React.useRef(false)
 
@@ -141,7 +149,17 @@ export function OnboardingChat({
         }
         setMessages(restored)
         const last = restored[restored.length - 1]
-        lastSpokenRef.current = last?.id ?? null // do not re-speak restored history
+        lastSpokenRef.current = last?.id ?? null // replays of history stay silent
+        // Except the opener itself: a fresh greeting (the transcript is just
+        // the server-written opener, no learner turn yet) is the one message
+        // the learner hasn't heard — speak it; longer restorations are history.
+        if (last && restored.length === 1 && last.role === 'assistant') {
+          const text = last.parts
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('')
+          if (text.trim()) void speakRef.current(last.id, text, 'en')
+        }
       } catch (error) {
         // A failed restore must not lock the learner out: the empty thread
         // still streams — the backend holds the authoritative transcript.
@@ -184,6 +202,9 @@ export function OnboardingChat({
   }
 
   // Speak each reply once it has finished streaming (same rule as the main chat).
+  // The guided conversation is in English (the interface language), so it is
+  // spoken with an English voice — `en` skips the target-language voice on
+  // purpose (lib/languages.ts).
   React.useEffect(() => {
     if (muted || status !== 'ready') return
     const last = messages[messages.length - 1]
@@ -195,8 +216,8 @@ export function OnboardingChat({
       .join('')
     if (!text.trim()) return
     lastSpokenRef.current = last.id
-    void speak(last.id, text, language)
-  }, [messages, muted, speak, status, language])
+    void speak(last.id, text, 'en')
+  }, [messages, muted, speak, status])
 
   // Text-only rendering: every message is its bubbles, grouped per message.
   type TextPart = Extract<OnboardingUIMessage['parts'][number], { type: 'text' }>
@@ -235,9 +256,30 @@ export function OnboardingChat({
     )
   })
 
+  // The conclusion stays visible; the composer swaps for the handoff. The
+  // click calls /sessions/end as an idempotent backup — the agent's finish
+  // tool normally completes onboarding already (stamp + pointer), and a
+  // missed conclusion must not strand the learner outside the app.
+  const handleStartChatting = React.useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch(`${BACKEND_URL}/sessions/end`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ session_id: sessionId }),
+      })
+    } catch {
+      // The handoff never blocks on the backup; state self-heals via '/'.
+    }
+    onDone()
+  }, [sessionId, onDone])
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col px-6">
         <MessageScrollerProvider autoScroll>
           <MessageScroller>
             <MessageScrollerViewport>
@@ -269,7 +311,11 @@ export function OnboardingChat({
       {handoffArmed ? (
         <div className="flex flex-col gap-2 border-t bg-primary/5 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-semibold">You&rsquo;re all set!</p>
-          <Button onClick={onDone} disabled={streaming || submitting} className="shrink-0">
+          <Button
+            onClick={() => void handleStartChatting()}
+            disabled={streaming || submitting}
+            className="shrink-0"
+          >
             Start chatting <ChevronRightIcon className="ml-1 h-4 w-4" />
           </Button>
         </div>

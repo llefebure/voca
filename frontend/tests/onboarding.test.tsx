@@ -3,14 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseMockOptions } from './helpers/supabase-mock'
 
 /**
- * The first-run onboarding contracts:
+ * The per-language onboarding contracts:
  * - the chat gate routes ANY pending profile (no language, or language picked
  *   without the conclusion stamp) to /onboarding — '/' never starts the
  *   guided conversation itself;
- * - the picker writes the pointer through /onboarding/start with the chosen
- *   language, then opens the guided conversation in its own modal right here;
- * - a picked-but-unconcluded visitor to /onboarding rejoins the open modal
- *   (idempotent bodyless rejoin);
+ * - the picker (first-run AND add-flow: a completed user lands here to add a
+ *   language) writes through /onboarding/start with the chosen language, then
+ *   opens the guided conversation in its own modal right here; already-
+ *   onboarded languages are not offered;
+ * - an in-flight pick rejoins the open modal (the bodyless rejoin now runs
+ *   for every visitor; 404/no-open-session falls back to the picker);
  * - the conversation's conclusion (`onboarding_complete`) keeps the farewell
  *   on screen behind an explicit "Start chatting" button with the composer
  *   locked — the click-through into the app is covered by e2e specs.
@@ -27,7 +29,17 @@ const seed = vi.hoisted(() => {
       target_language: null as string | null,
       onboarded_at: null as string | null,
     },
-    onboardingStartResponse: {
+    // user_languages rows as the LanguageProvider reads them (the picker hides
+    // everything with an onboarded_at).
+    onboardedRows: [] as Array<{
+      language: string
+      last_practiced_at: string | null
+      onboarded_at: string | null
+    }>,
+    // The bodyless mount call is the rejoin (default: nothing open → the
+    // picker); the body call is the pick → start.
+    rejoinResponse: { ok: false, status: 404, body: {} as unknown },
+    startResponse: {
       ok: true,
       status: 200,
       body: { session_id: 'sess-onb', kind: 'onboarding', language: 'es' } as unknown,
@@ -37,6 +49,9 @@ const seed = vi.hoisted(() => {
   seedRef.tables = {
     profiles: {
       maybeSingle: () => seedRef.profile,
+    },
+    user_languages: {
+      select: () => seedRef.onboardedRows,
     },
     transcripts: {
       // The modal chat's restore reads the transcript; empty is fine.
@@ -53,11 +68,12 @@ const fetchMock = vi.hoisted(() =>
   vi.fn(
     async (input?: RequestInfo | URL, init?: RequestInit): Promise<ResponseLike> => {
       void input
-      void init
+      // The bodyless mount call is the rejoin; the body call is the pick.
+      const response = init?.body !== undefined ? seed.startResponse : seed.rejoinResponse
       return {
-        ok: seed.onboardingStartResponse.ok,
-        status: seed.onboardingStartResponse.status,
-        json: async () => seed.onboardingStartResponse.body,
+        ok: response.ok,
+        status: response.status,
+        json: async () => response.body,
       }
     },
   ),
@@ -110,6 +126,7 @@ import AuthPage from '@/app/auth/page'
 import OnboardingPage from '@/app/onboarding/page'
 import ChatPage from '@/app/page'
 import { LanguageProvider } from '@/components/language-context'
+import { toast } from '@/components/ui/toast'
 import { navigationState } from './helpers/test-navigation'
 
 // Toasts are incidental to these redirect contracts.
@@ -121,7 +138,9 @@ beforeEach(() => {
   navigationState.replaces.length = 0
   fetchMock.mockClear()
   seed.profile = { id: 'test-user', target_language: null, onboarded_at: null }
-  seed.onboardingStartResponse = {
+  seed.onboardedRows = []
+  seed.rejoinResponse = { ok: false, status: 404, body: {} }
+  seed.startResponse = {
     ok: true,
     status: 200,
     body: { session_id: 'sess-onb', kind: 'onboarding', language: 'es' },
@@ -181,11 +200,17 @@ describe('language pick (/onboarding)', () => {
   })
 
   function renderPicker() {
-    return render(<OnboardingPage />)
+    return render(
+      <LanguageProvider>
+        <OnboardingPage />
+      </LanguageProvider>,
+    )
   }
 
   it('requires picking a language before Continue enables', async () => {
     renderPicker()
+    // The mount check talked to the backend (rejoin-only, 404 -> picker).
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     const spanish = screen.getByRole('button', { name: 'Spanish' })
     expect(spanish).toBeVisible()
     const continueButton = screen.getByRole('button', { name: /continue/i })
@@ -193,11 +218,13 @@ describe('language pick (/onboarding)', () => {
 
     fireEvent.click(spanish)
     expect(continueButton).toBeEnabled()
-    expect(fetchMock).not.toHaveBeenCalled() // pick is client-side only
+    // Only the mount check talked to the backend; the pick is client-side only.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('starts the guided conversation for the picked language, in the modal', async () => {
     renderPicker()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1)) // mount check
     fireEvent.click(screen.getByRole('button', { name: 'Spanish' }))
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
     await waitFor(() => {
@@ -206,8 +233,9 @@ describe('language pick (/onboarding)', () => {
         expect.objectContaining({ method: 'POST' }),
       )
     })
-    const [, init] = fetchMock.mock.calls[0]
-    expect(JSON.parse(String(init?.body))).toEqual({ language: 'es' })
+    // The pick is the body call (calls[0] is the bodyless mount check).
+    const bodyCall = fetchMock.mock.calls.find(([, init]) => init?.body)
+    expect(JSON.parse(String(bodyCall?.[1]?.body))).toEqual({ language: 'es' })
     // No navigation: the guided conversation opens in this page's modal.
     expect(navigationState.replaces).toEqual([])
     await waitFor(() =>
@@ -216,12 +244,13 @@ describe('language pick (/onboarding)', () => {
   })
 
   it("reuses the backend's open conversation id when one exists", async () => {
-    seed.onboardingStartResponse = {
+    seed.startResponse = {
       ok: true,
       status: 200,
       body: { session_id: 'sess-9', kind: 'onboarding', language: 'es' },
     }
     renderPicker()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1)) // mount check
     fireEvent.click(screen.getByRole('button', { name: 'Spanish' }))
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
     await waitFor(() =>
@@ -232,18 +261,27 @@ describe('language pick (/onboarding)', () => {
 
   it('rejoins a picked-but-unconcluded visitor in the modal without a body', async () => {
     seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: null }
+    seed.rejoinResponse = {
+      ok: true,
+      status: 200,
+      body: { session_id: 'sess-9', kind: 'onboarding', language: 'es' },
+    }
     renderPicker()
     await waitFor(() =>
       expect(screen.getByText('A quick chat to get to know you')).toBeVisible(),
     )
     // The rejoin re-request carries no JSON body (idempotent, language known).
-    const [, init] = fetchMock.mock.calls[0]
-    expect(init?.body).toBeUndefined()
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeUndefined()
     expect(navigationState.replaces).toEqual([])
   })
 
   it('keeps the farewell on screen behind "Start chatting" and locks the composer', async () => {
     seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: null }
+    seed.rejoinResponse = {
+      ok: true,
+      status: 200,
+      body: { session_id: 'sess-9', kind: 'onboarding', language: 'es' },
+    }
     // Inject the concluded thread BEFORE the render: the useChat stub holds a
     // module-closed list, and its setMessages stub cannot trigger re-renders.
     const chat = (await import('@ai-sdk/react')) as unknown as {
@@ -280,19 +318,38 @@ describe('language pick (/onboarding)', () => {
     // honest about the click.
   })
 
-  it('bails out to / when the backend reports onboarding already completed', async () => {
-    seed.onboardingStartResponse = { ok: false, status: 409, body: {} }
+  it('stays on the picker when the picked language onboarded meanwhile (409)', async () => {
+    seed.startResponse = { ok: false, status: 409, body: {} }
     renderPicker()
     fireEvent.click(screen.getByRole('button', { name: 'Spanish' }))
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-    await waitFor(() => expect(navigationState.replaces).toEqual(['/']))
+    // 409 no longer means "onboarding done, go home"; the language is in the
+    // user's list and the picker stays usable.
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    expect(navigationState.replaces).toEqual([])
+    expect(screen.getByRole('button', { name: /continue/i })).toBeVisible()
   })
 
-  it('sends already-concluded users home', async () => {
+  it('lands a completed user on the add-language picker (offering only new languages)', async () => {
     seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: '2026-03-01T10:00:00Z' }
+    seed.onboardedRows = [
+      { language: 'es', last_practiced_at: '2026-03-05T10:00:00Z', onboarded_at: '2026-03-01T10:00:00Z' },
+    ]
+    // No open conversation to rejoin: the bodyless mount check 404s → picker.
     renderPicker()
-    await waitFor(() => expect(navigationState.replaces).toEqual(['/']))
-    expect(fetchMock).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByText('Add a language')).toBeVisible())
+    // Spanish is already onboarded — only French is offered (upcoming stay disabled).
+    expect(screen.getByRole('button', { name: 'French' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Spanish' })).toBeNull()
+  })
+
+  it('offers a language whose onboarding never concluded (un-onboarded, not hidden)', async () => {
+    // A row exists (never concluded) without an onboarded_at: the SIDEBAR
+    // hides it, but the picker must still offer it — onboarding completes it.
+    seed.onboardedRows = [{ language: 'fr', last_practiced_at: null, onboarded_at: null }]
+    renderPicker()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Spanish' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'French' })).toBeEnabled()
   })
 })
 

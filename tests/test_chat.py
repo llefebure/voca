@@ -494,11 +494,20 @@ async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypa
     assert response.status_code == 200
     kinds = [event["kind"] for event in sse_events(response.text) if event["type"] == "event"]
     assert kinds == ["onboarding_complete"]
-    # onboarded_at stamped...
+    # onboarded_at stamped (the per-language stamp + pointer ride along)...
     profile_updates = fake_supabase.updated_rows("profiles")
     assert len(profile_updates) == 1
     assert profile_updates[0]["filters"] == {"id": "user-1"}
     assert profile_updates[0]["values"]["onboarded_at"]
+    assert profile_updates[0]["values"]["target_language"] == "es"
+    upserts = fake_supabase.upserted_rows("user_languages")
+    assert upserts == [
+        {
+            "user_id": "user-1",
+            "language": "es",
+            "onboarded_at": upserts[0]["onboarded_at"],
+        }
+    ]
     # ...and the guided session closed.
     session_updates = fake_supabase.updated_rows("sessions")
     assert any(update["values"].get("status") == "completed" for update in session_updates)
