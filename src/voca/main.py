@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -30,15 +31,24 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from supabase_auth.errors import AuthRetryableError
 
+from voca.agents.onboarding_agent import (
+    ONBOARDING_LEAK_TOOLS,
+    ONBOARDING_TOOL_NAMES,
+    onboarding_agent,
+    onboarding_greeting,
+)
 from voca.agents.post_session_agent import CardCandidate, post_session_agent
 from voca.agents.tutor_agent import (
+    TOOL_NAMES,
+    TUTOR_LEAK_TOOLS,
     TutorDeps,
     execute_leaked,
     parse_tool_leak,
     tutor_agent,
 )
-from voca.services.languages import DEFAULT_LANGUAGE
+from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
 from voca.services.srs import (
@@ -51,6 +61,10 @@ from voca.services.supabase_client import supabase
 from voca.services.telemetry import configure_telemetry
 
 load_dotenv()
+
+# The auth-service verification is retried this many times on transient
+# failures (see get_current_user for why the final answer is 503, not 401).
+AUTH_VERIFY_ATTEMPTS = 3
 
 # How much of the streamed tail may still be forming a leaked tool call
 # (`<tool_code>` head, `call:<name>`): hidden until it resolves into a span.
@@ -93,17 +107,35 @@ app.add_middleware(
 
 
 def get_current_user(authorization: str | None = Header(None)):
-    """Resolve the Supabase JWT in the Authorization header to a user."""
+    """Resolve the Supabase JWT in the Authorization header to a user.
+
+    Transient auth-service failures raise AuthRetryableError ("timed out",
+    connection refused — e.g. the local auth container restarting): the token
+    itself is fine, so they are retried briefly and answered 503 (not 401)
+    once exhausted — the learner's message is retryable, not unauthorized.
+    A definitive rejection (invalid/expired token → AuthApiError) stays 401.
+    """
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        user = supabase.auth.get_user(token)
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
-    if not user or not user.user:
-        raise HTTPException(status_code=401, detail="Invalid token")
-    return user.user
+    last_retryable: AuthRetryableError | None = None
+    for attempt in range(AUTH_VERIFY_ATTEMPTS):
+        if attempt:
+            time.sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
+        try:
+            user = supabase.auth.get_user(token)
+        except AuthRetryableError as exc:
+            last_retryable = exc
+            continue
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
+        if not user or not user.user:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        return user.user
+    raise HTTPException(
+        status_code=503,
+        detail="The tutor's auth service is momentarily unreachable — please try again.",
+    ) from last_retryable
 
 
 # --- Small Supabase helpers -----------------------------------------------------------
@@ -121,25 +153,16 @@ def fetch_profile_by(user_id: str) -> dict[str, Any]:
 
 
 def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any]:
-    """Profile pointer + the learner context for `language`, ready as agent `user_profile` deps.
+    """The user's profile as agent `user_profile` deps.
 
     `target_language` is pinned to `language` (None falls back to the profile's active
     language) so agents always speak of the session's language, not wherever the profile
-    happens to point. Level/goals/interests live solely in the `user_languages` row for
-    that language; when it doesn't exist yet (language picked, never onboarded/practiced),
-    the fields are simply absent and the tutor agent's own defaults render.
+    happens to point. Learner details (interests, approximate level, aims) are not stored
+    here — they are inferred from the conversation itself via the agents' memory notebook.
     """
     profile = fetch_profile_by(user_id)
     effective_language = language or profile.get("target_language") or DEFAULT_LANGUAGE
-    res = (
-        supabase.table("user_languages")
-        .select("level, goals, interests")
-        .eq("user_id", user_id)
-        .eq("language", effective_language)
-        .maybe_single()
-        .execute()
-    )
-    return {**profile, **(res.data or {}), "target_language": effective_language}
+    return {**profile, "target_language": effective_language}
 
 
 def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
@@ -368,6 +391,20 @@ class SessionResponse(BaseModel):
     end_time: str | None = None
     recap: dict | None = None
     language: str | None = None
+    # 'tutor' or 'onboarding' (the guided first conversation).
+    kind: str | None = None
+    # The onboarding agent's opener, written to the transcript before the
+    # learner says anything (None for tutor sessions).
+    greeting: str | None = None
+
+
+class OnboardingStartResponse(BaseModel):
+    """POST /onboarding/start: the (existing or newly created) guided session."""
+
+    session_id: str
+    language: str
+    kind: str = "onboarding"
+    greeting: str | None = None
 
 
 class SessionListResponse(BaseModel):
@@ -383,6 +420,12 @@ class ChatRequest(BaseModel):
 
 class SessionActionRequest(BaseModel):
     session_id: str
+
+
+class OnboardingStartRequest(BaseModel):
+    """The language to start onboarding in; None reuses the profile pointer."""
+
+    language: str | None = None
 
 
 class TranslationRequest(BaseModel):
@@ -461,25 +504,78 @@ async def build_tutor_deps(
     return deps
 
 
+async def complete_onboarding(user_id: str, session_id: str) -> None:
+    """Stamp `onboarded_at` and close the onboarding conversation (idempotent).
+
+    Called by the onboarding agent's `finish_onboarding` tool (via the record
+    event closure) and by /sessions/end when the learner bailed early — both
+    finalize onboarding, whichever ran first.
+    """
+    now = datetime.now(UTC).isoformat()
+    await db(supabase.table("profiles").update({"onboarded_at": now}).eq("id", user_id))
+    await db(
+        supabase.table("sessions")
+        .update({"status": "completed", "end_time": now})
+        .eq("id", session_id)
+    )
+
+
+async def build_onboarding_deps(
+    user_id: str,
+    session_id: str,
+    profile: dict[str, Any],
+) -> TutorDeps:
+    """The onboarding agent's deps: no cards or panels — its record_event
+    closure also intercepts the agent's conclusion and finalizes onboarding."""
+    events: asyncio.Queue = asyncio.Queue()
+
+    async def record_event(kind: str, data: dict[str, Any]) -> None:
+        if kind == "onboarding_complete":
+            try:
+                await complete_onboarding(user_id, session_id)
+            except Exception:
+                logger.exception("onboarding completion failed")
+        try:
+            await asyncio.to_thread(
+                insert_transcript, session_id, "system", "", {"kind": kind, "data": data}
+            )
+        except Exception:
+            logger.exception("event persistence failed")
+
+    return TutorDeps(
+        user_id=user_id,
+        session_id=session_id,
+        user_profile=profile,
+        events=events,
+        record_event=record_event,
+    )
+
+
 async def tutor_frames(
+    agent,
     prompt: str,
     history: list[ModelRequest | ModelResponse],
     deps: TutorDeps,
     session_id: str,
+    *,
+    leak_names: tuple[str, ...] = TOOL_NAMES,
+    leak_tools: dict[str, Any] = TUTOR_LEAK_TOOLS,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Stream one tutor reply as SSE-ready frames, interleaved with tool events.
+    """Stream one agent reply as SSE-ready frames, interleaved with tool events.
 
-    Text deltas and events produced by the tutor's tools share one queue, so the
-    tool events arrive in order with the surrounding text. Tool calls that leak
-    through streaming as raw text (`call:<tool>{...}`) are captured, hidden from
-    the visible reply, and executed for real. The tutor's full text is persisted
-    as a transcript row even when the stream fails mid-way.
+    Shared by the tutor and the onboarding agent (`agent` picks who speaks;
+    `leak_names`/`leak_tools` register that agent's tools for streaming-leak
+    capture). Text deltas and events produced by the agent's tools share one
+    queue, so the tool events arrive in order with the surrounding text. Tool
+    calls that leak through streaming as raw text (`call:<tool>{...}`) are
+    captured, hidden from the visible reply, and executed for real. The full
+    text is persisted as a transcript row even when the stream fails mid-way.
     """
     full_response = ""
     queue = deps["events"]
     producer: asyncio.Task | None = None
     try:
-        async with tutor_agent.run_stream(
+        async with agent.run_stream(
             prompt, message_history=history, deps=deps, conversation_id=session_id
         ) as result:
 
@@ -496,14 +592,14 @@ async def tutor_frames(
                     async for delta in result.stream_text(delta=True):
                         pending += delta
                         while True:
-                            parsed = parse_tool_leak(pending)
+                            parsed = parse_tool_leak(pending, names=leak_names)
                             if not parsed:
                                 break
                             before, name, args, consumed = parsed
                             await emit(before)
                             pending = pending[consumed:]
                             logger.info("captured leaked tool call: %s (%s)", name, args)
-                            await execute_leaked(name, args, deps)
+                            await execute_leaked(name, args, deps, tools=leak_tools)
                         # Hold back any tail that could still be a leak (gemma's
                         # panel calls stream long block arrays — never flush past
                         # the marker); only a long, markerless tail is prose.
@@ -530,14 +626,14 @@ async def tutor_frames(
                     # Stream over: flush the rest (executing a complete call if
                     # its markup closed in the final delta).
                     while True:
-                        parsed = parse_tool_leak(pending)
+                        parsed = parse_tool_leak(pending, names=leak_names)
                         if not parsed:
                             break
                         before, name, args, consumed = parsed
                         await emit(before)
                         pending = pending[consumed:]
                         logger.info("captured leaked tool call: %s (%s)", name, args)
-                        await execute_leaked(name, args, deps)
+                        await execute_leaked(name, args, deps, tools=leak_tools)
                     if pending.strip():
                         await emit(pending)
                 finally:
@@ -607,6 +703,7 @@ async def list_sessions(
                 end_time=session.get("end_time"),
                 recap=session.get("recap"),
                 language=session.get("language"),
+                kind=session.get("kind"),
             )
             for session in (res.data or [])
         ],
@@ -617,9 +714,13 @@ async def list_sessions(
 async def start_session(user=Depends(get_current_user)):
     profile = await asyncio.to_thread(fetch_profile_by, user.id)
     language = (profile or {}).get("target_language") or DEFAULT_LANGUAGE
+    # While onboarding is pending (onboarded_at NULL), every started session is
+    # the guided onboarding conversation; its opener is written to the
+    # transcript immediately so the learner reads/hears it before replying.
+    kind = "onboarding" if not (profile or {}).get("onboarded_at") else "tutor"
     res = await db(
         supabase.table("sessions").insert(
-            {"user_id": user.id, "status": "active", "language": language}
+            {"user_id": user.id, "status": "active", "language": language, "kind": kind}
         )
     )
     if not res.data:
@@ -635,9 +736,74 @@ async def start_session(user=Depends(get_current_user)):
         )
     )
     await db(supabase.table("profiles").update({"target_language": language}).eq("id", user.id))
+    greeting = None
+    if kind == "onboarding":
+        greeting = onboarding_greeting(language)
+        await asyncio.to_thread(insert_transcript, session["id"], "tutor", greeting)
     return SessionResponse(
-        session_id=session["id"], status=session["status"], language=session.get("language")
+        session_id=session["id"],
+        status=session["status"],
+        language=session.get("language"),
+        kind=kind,
+        greeting=greeting,
     )
+
+
+@app.post("/onboarding/start", response_model=OnboardingStartResponse)
+async def onboarding_start(
+    request: OnboardingStartRequest | None = None, user=Depends(get_current_user)
+):
+    """Create the guided onboarding conversation after the language pick (or
+    rejoin it when one is already open — the request is safe to re-send).
+
+    Called by the /onboarding picker (which supplies `language` for a first
+    pick) and, with NO body at all, by the picker's mount check to rejoin an
+    open conversation — hence the fully optional body model.
+    """
+    profile = await asyncio.to_thread(fetch_profile_by, user.id)
+    if (profile or {}).get("onboarded_at"):
+        raise HTTPException(status_code=409, detail="Onboarding already completed")
+    language = (profile or {}).get("target_language")
+    requested_language = request.language if request is not None else None
+    if not language:
+        if not is_supported_language(requested_language):
+            raise HTTPException(status_code=400, detail="Choose a supported language")
+        language = requested_language
+        # The pick is the pointer write — same stamps as starting practice so
+        # the language switcher and the next login agree.
+        now = datetime.now(UTC).isoformat()
+        await db(
+            supabase.table("user_languages").upsert(
+                {"user_id": user.id, "language": language, "last_practiced_at": now}
+            )
+        )
+        await db(supabase.table("profiles").update({"target_language": language}).eq("id", user.id))
+    # Rejoin before creating: two calls (double-click, reload) share one session.
+    res = await db(
+        supabase.table("sessions")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("kind", "onboarding")
+        .eq("status", "active")
+        .order("created_at", desc=True)
+        .limit(1)
+    )
+    if res.data:
+        session = res.data[0]
+        return OnboardingStartResponse(
+            session_id=session["id"], language=session.get("language") or language
+        )
+    created = await db(
+        supabase.table("sessions").insert(
+            {"user_id": user.id, "status": "active", "language": language, "kind": "onboarding"}
+        )
+    )
+    if not created.data:
+        raise HTTPException(status_code=500, detail="Failed to create session")
+    session = created.data[0]
+    greeting = onboarding_greeting(language)
+    await asyncio.to_thread(insert_transcript, session["id"], "tutor", greeting)
+    return OnboardingStartResponse(session_id=session["id"], language=language, greeting=greeting)
 
 
 @app.post("/sessions/end")
@@ -647,6 +813,14 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     if session["status"] != "active":
         raise HTTPException(status_code=409, detail="Session has already ended")
     now = datetime.now(UTC).isoformat()
+
+    if session.get("kind") == "onboarding":
+        # The guided onboarding conversation produces no cards/reviews/recap —
+        # it is a meta-conversation. An end here (the agent's conclusion missed
+        # or the learner bailed) just finalizes onboarding; the call is
+        # idempotent with the agent's own finish tool.
+        await complete_onboarding(user.id, session["id"])
+        return {"status": "session ended", "recap": None, "new_cards_count": 0}
 
     transcript = await db(
         supabase.table("transcripts")
@@ -710,15 +884,6 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     for review in analysis.reviewed_cards:
         await apply_fsrs_review(review.card_id, user.id, session["id"], language, review.outcome)
 
-    profile_updates = analysis.profile_updates.model_dump(exclude_none=True)
-    if profile_updates:
-        # Per-language details (level/goals/interests) live in user_languages.
-        await db(
-            supabase.table("user_languages").upsert(
-                {"user_id": user.id, "language": language, **profile_updates}
-            )
-        )
-
     recap = analysis.recap.model_dump()
     # Words the learner actually produced this session — real data, unlike the
     # agent-invented "time spoken" (removed from the recap model).
@@ -777,11 +942,29 @@ async def chat(request: ChatRequest, user=Depends(get_current_user)):
     # Record the user's turn before responding so a mid-stream failure cannot lose it.
     await asyncio.to_thread(insert_transcript, session["id"], "user", request.message)
 
+    if session.get("kind") == "onboarding":
+        deps = await build_onboarding_deps(user.id, session["id"], profile)
+        return sse_stream(
+            tutor_frames(
+                onboarding_agent,
+                request.message,
+                pydantic_history(request.history),
+                deps,
+                session["id"],
+                leak_names=ONBOARDING_TOOL_NAMES,
+                leak_tools=ONBOARDING_LEAK_TOOLS,
+            )
+        )
+
     deps = await build_tutor_deps(user.id, session["id"], language, profile, request.history)
 
     async def frames():
         async for frame in tutor_frames(
-            request.message, pydantic_history(request.history), deps, session["id"]
+            tutor_agent,
+            request.message,
+            pydantic_history(request.history),
+            deps,
+            session["id"],
         ):
             yield frame
 

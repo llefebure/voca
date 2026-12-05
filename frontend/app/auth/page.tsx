@@ -24,11 +24,16 @@ export default function AuthPage() {
       if (mode === 'signin') {
         const { error } = await supabase.auth.signInWithPassword({ email, password })
         if (error) throw error
+        // Existing users are onboarded (or the chat gate funnels a pending
+        // one into their guided conversation).
+        router.push('/')
       } else {
         const { error } = await supabase.auth.signUp({ email, password })
         if (error) throw error
+        // Deterministic first-run entry: straight to the language picker —
+        // do not route through / and race the chat gate's redirect there.
+        router.push('/onboarding')
       }
-      router.push('/')
     } catch (error) {
       toast({
         title: "Authentication Error",

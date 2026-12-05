@@ -2,11 +2,14 @@ import { vi } from 'vitest'
 
 /**
  * Mock of `next/navigation` for jsdom tests. `usePathname` returns the current
- * module's pathname placeholder; `useRouter().push` is recorded so tests can
- * assert redirects (auth gates, onboarding).
+ * module's pathname placeholder; `useRouter().push`/`.replace` are recorded so
+ * tests can assert redirects (auth gates, onboarding pick, guided handoffs).
  */
 
-export const navigationState = { pushes: [] as string[] }
+export const navigationState = {
+  pushes: [] as string[],
+  replaces: [] as string[],
+}
 
 export function createNavigationMock(pathname = '/test') {
   // One router object per mock: real useRouter returns a stable instance, and
@@ -16,7 +19,9 @@ export function createNavigationMock(pathname = '/test') {
     push: vi.fn((href: string) => {
       navigationState.pushes.push(href)
     }),
-    replace: vi.fn(),
+    replace: vi.fn((href: string) => {
+      navigationState.replaces.push(href)
+    }),
     back: vi.fn(),
     forward: vi.fn(),
     refresh: vi.fn(),

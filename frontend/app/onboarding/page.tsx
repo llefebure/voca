@@ -1,216 +1,209 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { useRouter } from 'next/navigation'
-import { CheckCircle, Target, Mic, ChevronRight } from 'lucide-react'
+import { LanguagesIcon, ChevronRight, CheckCircle } from 'lucide-react'
 import { toast } from '@/components/ui/toast'
+import { BACKEND_URL } from '@/lib/api'
 import {
-  DEFAULT_LANGUAGE,
   SUPPORTED_LANGUAGES,
   UPCOMING_LANGUAGES,
 } from '@/lib/languages'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { OnboardingChat } from '@/components/onboarding/onboarding-chat'
 
-type OnboardingStep = 'setup' | 'goals' | 'complete'
-
+/**
+ * The first-run onboarding: a language pick, then the guided conversation in
+ * its own modal on this page — visually distinct from the regular chats. The
+ * modal only ever leaves for the app via the conversation's own conclusion
+ * ("Start chatting"); a pending learner who dismisses it lands on '/' and is
+ * gated straight back here, where the mount check rejoins the open
+ * conversation.
+ */
 export default function OnboardingPage() {
-  const [step, setStep] = useState<OnboardingStep>('setup')
-  const [formData, setFormData] = useState({
-    target_language: DEFAULT_LANGUAGE as string,
-    level: 'B1',
-    goals: '',
-    interests: ''
-  })
+  const [selected, setSelected] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  // 'pick': the language picker; 'chat': the guided conversation modal.
+  const [phase, setPhase] = useState<'pick' | 'chat'>('pick')
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [language, setLanguage] = useState<string | null>(null)
   const router = useRouter()
 
-  const steps: { id: OnboardingStep; label: string }[] = [
-    { id: 'setup', label: 'Level' },
-    { id: 'goals', label: 'Goals' },
-  ]
-  const stepIndex = steps.findIndex((s) => s.id === step)
-
-  const nextStep = () => {
-    if (step === 'setup') setStep('goals')
+  const rejoin = async (accessToken: string | undefined) => {
+    // Already picked? Rejoin the open guided conversation (idempotent POST,
+    // deliberately with no body) instead of re-showing the picker.
+    const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      // 409 = concluded meanwhile (or transient failure) — the app can
+      // decide on the next '/' visit; don't loop on a failed read.
+      router.replace('/')
+      return
+    }
+    const data = (await response.json()) as { session_id: string; language?: string }
+    setSessionId(data.session_id)
+    setLanguage(data.language ?? null)
+    setPhase('chat')
   }
 
-  const completeOnboarding = async () => {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return
+  useEffect(() => {
+    const checkProfile = async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) {
+          router.push('/auth')
+          return
+        }
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('target_language, onboarded_at')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (profile?.onboarded_at) router.replace('/')
+        else if (profile?.target_language) {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession()
+          setLanguage(profile.target_language)
+          await rejoin(session?.access_token)
+        }
+      } catch (error) {
+        console.error('Error checking the signed-in user:', error)
+      }
+    }
+    checkProfile()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router])
 
+  const start = async () => {
+    if (!selected || submitting) return
+    setSubmitting(true)
     try {
-      // The profiles row already exists — the on_auth_user_created trigger
-      // creates it at signup — so this update stamps the target-language pointer
-      // and the onboarding completion time. supabase-js never throws on failed
-      // writes; errors come back in-band, so each result must be checked here or
-      // failures silently "succeed".
-      const { data: updated, error: profilesError } = await supabase
-        .from('profiles')
-        .update({
-          target_language: formData.target_language,
-          onboarded_at: new Date().toISOString()
-        })
-        .eq('id', user.id)
-        .select('id')
-      if (profilesError) throw profilesError
-      // 0 rows ⇒ the profile row is missing (RLS or trigger failure): surface
-      // the setup error instead of "succeeding" into a chat page that would
-      // bounce straight back to onboarding.
-      if (!updated || updated.length === 0) throw new Error('Profile row missing')
-      // Per-language learner details live in user_languages — the single write
-      // of this context (profiles' legacy level/goals/interests copies are gone
-      // from the schema). last_practiced_at is untouched so re-onboarding never
-      // resets the practiced ordering.
-      const { error: userLanguagesError } = await supabase.from('user_languages').upsert({
-        user_id: user.id,
-        language: formData.target_language,
-        level: formData.level,
-        goals: formData.goals,
-        interests: formData.interests
+      const { data: { session } } = await supabase.auth.getSession()
+      const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ language: selected }),
       })
-      if (userLanguagesError) throw userLanguagesError
-      setStep('complete')
+      if (!response.ok) {
+        if (response.status === 409) {
+          // Onboarding concluded while the picker was open — nothing to pick.
+          router.replace('/')
+          return
+        }
+        const detail = (await response.json().catch(() => null)) as { detail?: string } | null
+        toast({
+          title: 'Error',
+          description: detail?.detail ?? 'Could not start onboarding.',
+          type: 'error',
+        })
+        return
+      }
+      const data = (await response.json()) as { session_id: string; language?: string }
+      // The guided conversation opens right here, in its own modal.
+      setSessionId(data.session_id)
+      setLanguage(data.language ?? selected)
+      setPhase('chat')
     } catch {
       toast({
-        title: "Setup Error",
-        description: "Failed to complete onboarding.",
-        type: "error",
+        title: 'Error',
+        description: 'Could not start onboarding.',
+        type: 'error',
       })
+    } finally {
+      setSubmitting(false)
     }
   }
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-2xl shadow-xl overflow-hidden border-none bg-card">
-        <div className="bg-primary p-8 text-primary-foreground">
-          <div className="flex justify-between items-center">
-            <div>
-              <h1 className="text-3xl font-bold">Welcome to Voca</h1>
-              <p className="text-primary-foreground/80 mt-1">Let&apos;s personalize your learning journey</p>
-            </div>
-            <div className="hidden md:flex gap-2">
-              {steps.map((s, i) => (
-                <div 
-                  key={s.id} 
-                  className={`h-1.5 w-8 rounded-full transition-colors ${
-                    stepIndex < 0 || i <= stepIndex 
-                    ? 'bg-white' 
-                    : 'bg-primary-foreground/30'
-                  }`}
-                />
-              ))}
-            </div>
+      <Card className="w-full max-w-xl shadow-xl border-none bg-card">
+        <div className="bg-primary p-8 text-primary-foreground text-center">
+          <div className="mx-auto w-14 h-14 rounded-full bg-primary-foreground/15 flex items-center justify-center mb-3">
+            <LanguagesIcon className="h-7 w-7" />
           </div>
+          <h1 className="text-3xl font-bold">Welcome to Voca</h1>
         </div>
 
         <CardContent className="p-8">
-          {step === 'setup' && (
-            <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-              <div className="text-center space-y-3">
-                <div className="mx-auto w-16 h-16 bg-primary/10 text-primary rounded-full flex items-center justify-center mb-4">
-                  <Mic className="h-8 w-8" />
-                </div>
-                <h2 className="text-2xl font-bold">Your current level</h2>
-                <p className="text-muted-foreground">We&apos;ll adjust the tutor&apos;s vocabulary and grammar to match your skills.</p>
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <Label>What do you want to learn first?</Label>
+              <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Target language">
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <Button
+                    key={lang.code}
+                    variant={selected === lang.code ? 'default' : 'outline'}
+                    className="h-12 text-lg"
+                    onClick={() => setSelected(lang.code)}
+                  >
+                    {selected === lang.code && <CheckCircle className="mr-2 h-5 w-5" />}
+                    {lang.name}
+                  </Button>
+                ))}
+                {UPCOMING_LANGUAGES.map((name) => (
+                  <Button key={name} variant="outline" disabled className="h-12 text-lg">
+                    {name}
+                    <span className="ml-2 text-xs text-muted-foreground">Coming soon</span>
+                  </Button>
+                ))}
               </div>
-              <div className="space-y-6">
-                <div className="space-y-3">
-                  <Label className="text-sm font-medium">Self-assessed Level</Label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {['A2', 'B1', 'B2', 'C1'].map((lvl) => (
-                      <Button 
-                        key={lvl}
-                        variant={formData.level === lvl ? 'default' : 'outline'}
-                        className="h-12 text-lg"
-                        onClick={() => setFormData({...formData, level: lvl})}
-                      >
-                        {lvl} {lvl === 'A2' ? '(Elementary)' : lvl === 'B1' ? '(Intermediate)' : lvl === 'B2' ? '(Upper Inter)' : '(Advanced)'}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <Button className="w-full h-12 rounded-xl text-lg" onClick={nextStep}>
-                Continue <ChevronRight className="ml-2 h-5 w-5" />
-              </Button>
             </div>
-          )}
-
-          {step === 'goals' && (
-            <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-              <div className="text-center space-y-3">
-                <div className="mx-auto w-16 h-16 bg-primary/10 text-primary rounded-full flex items-center justify-center mb-4">
-                  <Target className="h-8 w-8" />
-                </div>
-                <h2 className="text-2xl font-bold">Your Learning Goals</h2>
-                <p className="text-muted-foreground">Help us create topics and lessons that actually interest you.</p>
-              </div>
-              <div className="space-y-5">
-                <div className="space-y-3">
-                  <Label>Target language</Label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {SUPPORTED_LANGUAGES.map((lang) => (
-                      <Button
-                        key={lang.code}
-                        variant={formData.target_language === lang.code ? 'default' : 'outline'}
-                        className="h-12 text-lg"
-                        onClick={() => setFormData({...formData, target_language: lang.code})}
-                      >
-                        {lang.name}
-                      </Button>
-                    ))}
-                    {UPCOMING_LANGUAGES.map((name) => (
-                      <Button key={name} variant="outline" disabled className="h-12 text-lg">
-                        {name}
-                        <span className="ml-2 text-xs text-muted-foreground">Coming soon</span>
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-3">
-                  <Label>Why are you learning {SUPPORTED_LANGUAGES.find(l => l.code === formData.target_language)?.name ?? 'your target language'}?</Label>
-                  <Input 
-                    placeholder="e.g. Trip to Mexico, work, partner's family..." 
-                    value={formData.goals}
-                    onChange={(e) => setFormData({...formData, goals: e.target.value})}
-                    className="h-12 rounded-lg"
-                  />
-                </div>
-                <div className="space-y-3">
-                  <Label>Interests & Hobbies</Label>
-                  <Input 
-                    placeholder="e.g. Cooking, Sci-fi, Football, History..." 
-                    value={formData.interests}
-                    onChange={(e) => setFormData({...formData, interests: e.target.value})}
-                    className="h-12 rounded-lg"
-                  />
-                </div>
-              </div>
-              <Button className="w-full h-12 rounded-xl text-lg" onClick={completeOnboarding}>
-                Complete Setup <ChevronRight className="ml-2 h-5 w-5" />
-              </Button>
-            </div>
-          )}
-
-          {step === 'complete' && (
-            <div className="text-center space-y-8 animate-in zoom-in-95 duration-500">
-              <div className="mx-auto w-24 h-24 bg-brand-green/25 text-success rounded-full flex items-center justify-center mb-4">
-                <CheckCircle className="h-12 w-12" />
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-3xl font-bold">You&apos;re all set!</h2>
-                <p className="text-muted-foreground">Your personalized tutor is ready and waiting.</p>
-              </div>
-              <Button className="w-full h-12 rounded-xl text-lg" onClick={() => router.push('/')}>
-                Start Learning Now <ChevronRight className="ml-2 h-5 w-5" />
-              </Button>
-            </div>
-          )}
+            <Button
+              className="w-full h-12 rounded-xl text-lg"
+              disabled={!selected || submitting}
+              onClick={() => void start()}
+            >
+              {submitting ? 'Setting up…' : 'Continue'} <ChevronRight className="ml-2 h-5 w-5" />
+            </Button>
+          </div>
         </CardContent>
       </Card>
+
+      {/* The guided conversation lives in its own modal (never the regular
+          chat page): dismissing it routes '/' only to be gated straight back
+          here, so the pick stays front and center until concluded. */}
+      {sessionId && (
+        <Dialog
+          open={phase === 'chat'}
+          onOpenChange={(open) => {
+            if (!open) router.replace('/')
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="flex h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+          >
+            <DialogHeader className="border-b px-6 py-4 text-left">
+              <DialogTitle>A quick chat to get to know you</DialogTitle>
+            </DialogHeader>
+            <div className="flex min-h-0 flex-1 flex-col">
+              <OnboardingChat
+                sessionId={sessionId}
+                language={language ?? 'es'}
+                onDone={() => router.replace('/')}
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   )
 }

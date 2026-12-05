@@ -91,7 +91,7 @@ export default function ChatPage() {
 
 function ChatPageLoading() {
   return (
-    <DashboardLayout title="Conversation Tutor">
+    <DashboardLayout title="Chat">
       <div className="flex h-full items-center justify-center text-muted-foreground">Loading session…</div>
     </DashboardLayout>
   )
@@ -103,29 +103,48 @@ function ChatPageContent() {
   const searchParams = useSearchParams()
   const continueSessionId = searchParams.get('session')
 
-  // Auth check (the onboarding stamp gates the chat; the language lives in context).
+  // First-run gate. Signups land on /onboarding directly (the auth page);
+  // this gate only catches direct '/' visits and sign-ins: `target_language`
+  // NULL → the language picker, and a pointer with a NULL `onboarded_at` →
+  // /onboarding too — the guided conversation lives there, in its own modal
+  // (its mount check rejoins the open onboarding session).
+  // A failed profile read must NOT silently skip the redirect decision: it
+  // falls through to the normal chat (no hostage loops) — the state self-heals
+  // on the next '/' visit or via /onboarding's own mount check.
+  const gateRunRef = React.useRef(false)
   React.useEffect(() => {
-    const checkUser = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
-        router.push('/auth')
-        return
+    if (gateRunRef.current) return
+    gateRunRef.current = true
+    void (async () => {
+      try {
+        const { data, error } = await supabase.auth.getUser()
+        const user = data?.user
+        if (error || !user) {
+          router.push('/auth')
+          return
+        }
+        const { data: profile, error: profileError } = await supabase
+          .from('profiles')
+          .select('target_language, onboarded_at')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (profileError) {
+          // Transient read failure (churn, network): fall through — the normal
+          // chat renders and the decision self-heals on the next '/' visit or
+          // via /onboarding's own mount check. Never bounce on a failed read.
+          console.error('First-run gate: profile read failed:', profileError)
+          return
+        }
+        if (!profile?.onboarded_at) {
+          // Confirmed pending (no language yet, or picked but not concluded):
+          // both cases belong to the onboarding page and its modal.
+          router.replace('/onboarding')
+        }
+      } catch (error) {
+        // Gate failures never block the chat; onboarding state self-heals.
+        console.error('First-run gate failed:', error)
       }
-      // The profiles row always exists (on_auth_user_created trigger); the chat
-      // opens only once onboarding has stamped `onboarded_at` (non-null).
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('onboarded_at')
-        .eq('id', user.id)
-        .maybeSingle()
-      if (!profile?.onboarded_at) {
-        router.push('/onboarding')
-        return
-      }
-    }
-    checkUser()
+    })()
   }, [router])
 
   // The shared active-language pointer; falls back while the context loads.
@@ -343,9 +362,21 @@ function ChatView({
       headers: { Authorization: `Bearer ${session.access_token}` },
     })
     if (!response.ok) throw new Error('Failed to start a session')
-    const data = (await response.json()) as { session_id: string }
+    const data = (await response.json()) as { session_id: string; greeting?: string | null }
     sessionIdRef.current = data.session_id
     setSessionId(data.session_id)
+    if (data.greeting) {
+      // The onboarding conversation's opener (written server-side at session
+      // creation) enters the thread ahead of the just-sent user message.
+      lastSpokenRef.current = `greet-${data.session_id}` // opener is not replayed via TTS
+      setMessages([
+        {
+          id: `greet-${data.session_id}`,
+          role: 'assistant' as const,
+          parts: [{ type: 'text' as const, text: data.greeting }],
+        },
+      ])
+    }
     return data.session_id
   }
 
@@ -550,7 +581,7 @@ function ChatView({
 
   return (
     <DashboardLayout
-      title="Conversation Tutor"
+      title="Chat"
       actions={
         <Tooltip>
           <TooltipTrigger
@@ -600,8 +631,7 @@ function ChatView({
               </EmptyMedia>
               <EmptyTitle>Ready to practice?</EmptyTitle>
               <EmptyDescription>
-                Start a conversation in {languageName(targetLanguage)} — chat casually, and your
-                tutor will put menus, scripts, or exercises on the side panel whenever they help.
+                Start a conversation in {languageName(targetLanguage)}.
               </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -612,6 +642,9 @@ function ChatView({
           </div>
         )}
       </div>
+
+      {/* The composer's end-session trigger only shows while a session is
+          open and the tutor is quiet (never during submit/stream). */}
 
       <form onSubmit={handleSubmit} className="border-t px-8 pt-3 pb-6">
         <InputGroup className="h-auto min-h-14 flex-col py-1">

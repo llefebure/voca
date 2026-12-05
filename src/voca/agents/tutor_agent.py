@@ -16,6 +16,7 @@ import re
 import uuid
 from asyncio import Queue
 from collections.abc import Awaitable, Callable
+from functools import lru_cache
 from typing import Any, NotRequired, TypedDict
 
 from pydantic_ai import Agent, RunContext
@@ -80,18 +81,8 @@ def tutor_system_prompt(ctx: RunContext[TutorDeps]) -> str:
     deps = ctx.deps
     profile = deps.get("user_profile", {})
     language = language_name(profile.get("target_language"))
-    goals = profile.get("goals", f"learn {language}")
-    level = profile.get("level", "Intermediate (B1)")
-    interests = profile.get("interests", "general topics")
 
-    parts = [
-        load("tutor", "tutor.md"),
-        "LEARNER PROFILE:\n"
-        f"Target language: {language}\n"
-        f"Level: {level}\n"
-        f"Goals: {goals}\n"
-        f"Interests: {interests}",
-    ]
+    parts = [load("tutor", "tutor.md"), f"LEARNER PROFILE:\nTarget language: {language}"]
     current_panel = deps.get("current_panel")
     if current_panel:
         markdown = current_panel.get("markdown") or ""
@@ -192,23 +183,32 @@ def build_panel(title: str, markdown: str) -> dict[str, Any] | None:
 
 TOOL_NAMES = ("show_panel", "hide_panel")
 
-_LEAK_START_RE = re.compile("(?:<)?call:((?:" + "|".join(TOOL_NAMES) + r"))")
+# The tutor's tools for the streaming leak-capture pump; main.py pairs this
+# registry with TOOL_NAMES (onboarding registers its own — see its module).
+TUTOR_LEAK_TOOLS = {"show_panel": show_panel, "hide_panel": hide_panel}
 
 
-def parse_tool_leak(text: str):
+@lru_cache(maxsize=8)
+def _leak_start_re(names: tuple[str, ...]) -> re.Pattern:
+    return re.compile("(?:<)?call:((?:" + "|".join(sorted(names)) + r"))")
+
+
+def parse_tool_leak(text: str, names: tuple[str, ...] = TOOL_NAMES):
     """Find a **complete** leaked tool call in buffered streamed text.
 
-    Returns `(before_text, tool_name, args, consumed_end)` or None. An unterminated
-    call is left in the buffer (None) so the closing brace/markup can arrive with a
-    later delta; the pump keeps the leak's head hidden meanwhile. Recognizes both
-    observed gemma shapes: `call:<name>{...}` (optionally `<`-prefixed and
-    `<tool_call|>`-suffixed) and `<tool_code>name(...)</tool_code>`.
+    `names` is the call set the pump recognizes (different agents register
+    their own tools). Returns `(before_text, tool_name, args, consumed_end)`
+    or None. An unterminated call is left in the buffer (None) so the closing
+    brace/markup can arrive with a later delta; the pump keeps the leak's head
+    hidden meanwhile. Recognizes both observed gemma shapes: `call:<name>{...}`
+    (optionally `<`-prefixed and `<tool_call|>`-suffixed) and
+    `<tool_code>name(...)</tool_code>`.
     """
-    return _parse_call_leak(text) or _parse_tool_code_leak(text)
+    return _parse_call_leak(text, names) or _parse_tool_code_leak(text, names)
 
 
-def _parse_call_leak(text: str):
-    match = _LEAK_START_RE.search(text)
+def _parse_call_leak(text: str, names: tuple[str, ...]):
+    match = _leak_start_re(names).search(text)
     if not match:
         return None
     before = text[: match.start()]
@@ -245,7 +245,7 @@ def _parse_call_leak(text: str):
     return None  # the call's closing markup is still streaming
 
 
-def _parse_tool_code_leak(text: str):
+def _parse_tool_code_leak(text: str, names: tuple[str, ...]):
     """`<tool_code>show_panel(...)</tool_code>` — code-style leak."""
     start = text.find("<tool_code>")
     if start == -1:
@@ -256,7 +256,7 @@ def _parse_tool_code_leak(text: str):
     if not call_match:
         return None
     name = call_match.group(1)
-    if name not in TOOL_NAMES:
+    if name not in names:
         # Not one of ours: the pump's passthrough cap flushes it as plain text.
         return None
     args_start = from_idx + call_match.end()
@@ -315,12 +315,16 @@ def _parse_leak_args(args_str: str) -> dict[str, Any]:
     return {"title": bare} if bare else {}
 
 
-async def execute_leaked(name: str, args: dict[str, Any], deps: TutorDeps) -> None:
+async def execute_leaked(
+    name: str,
+    args: dict[str, Any],
+    deps: TutorDeps,
+    tools: dict[str, Callable[..., Any]] | None = None,
+) -> None:
     """Run the real tool for a leaked call; its ack is discarded (the model
-    already wrote its own continuation text around the call)."""
-    tool = globals().get(name)
-    if tool is None:
-        return
+    already wrote its own continuation text around the call). `tools` maps the
+    recognized names to their callables (the tutor's registry by default)."""
+    tool = (tools if tools is not None else TUTOR_LEAK_TOOLS).get(name)
     try:
         params = inspect.signature(tool).parameters
         kwargs = {key: args[key] for key in params if key in args}

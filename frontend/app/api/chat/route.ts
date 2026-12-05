@@ -25,7 +25,7 @@ type VocaUIMessage = UIMessage<unknown, ChatDataTypes>
 const TEXT_PART_ID = 'text'
 
 /** Structured event kinds the proxy forwards as data parts (same names as the backend). */
-const EVENT_KINDS = ['panel_shown', 'panel_hidden'] as const
+const EVENT_KINDS = ['panel_shown', 'panel_hidden', 'onboarding_complete'] as const
 
 type PanelEventKind = (typeof EVENT_KINDS)[number]
 
@@ -82,6 +82,13 @@ function writeEventData(
       break
     case 'panel_hidden':
       writer.write({ type: 'data-panel_hidden', id, data: data as ChatDataTypes['panel_hidden'] })
+      break
+    case 'onboarding_complete':
+      writer.write({
+        type: 'data-onboarding_complete',
+        id,
+        data: data as ChatDataTypes['onboarding_complete'],
+      })
       break
   }
 }

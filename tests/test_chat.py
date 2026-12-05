@@ -147,12 +147,9 @@ async def test_chat_rejects_ended_sessions(client, fake_supabase):
 
 @pytest.mark.asyncio
 async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_supabase):
-    """The tutor sees the session language + the user_languages overlay, not the raw profile."""
+    """The tutor sees the session's language pinned into the profile deps."""
     fake_supabase.results[("sessions", "select")] = [active_session_response(language="fr")]
-    fake_supabase.results[("profiles", "select")] = [
-        {"id": "user-1", "level": "A2", "goals": "global"}
-    ]
-    fake_supabase.results[("user_languages", "select")] = [{"level": "B1", "goals": "fr goals"}]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
     captured: dict[str, Any] = {}
 
     class CapturingTutor(FakeTutorAgent):
@@ -169,7 +166,6 @@ async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_
     assert response.status_code == 200
     deps = captured["deps"]
     assert deps["user_profile"]["target_language"] == "fr"  # pinned to the session language
-    assert deps["user_profile"]["level"] == "B1"  # overlaid from user_languages
 
 
 @pytest.mark.asyncio
@@ -234,7 +230,7 @@ async def test_chat_includes_due_cards_in_deps(client, monkeypatch, fake_supabas
 async def test_chat_streams_json_frames(client, monkeypatch, fake_supabase):
     """Every SSE frame is a single-line JSON object; deltas keep their newlines."""
     fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "level": "A2"}]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
     # Due-card lookups are empty (no due cards seeded).
     fake_supabase.results[("cards", "select")] = []
     chunks = ["¡Hola! ", "¿Cómo\nestás?\n", "Bien."]
@@ -432,3 +428,80 @@ async def test_chat_hide_panel_leak_hides_the_panel(client, monkeypatch, fake_su
     assert kinds == ["panel_shown", "panel_hidden"]
     hidden = [event for event in events if event["type"] == "event"][-1]
     assert hidden["data"]["panel_id"] == ""  # targets whatever is showing
+
+
+# --- Onboarding: kind-based agent routing + the conclusion handoff -----------------
+
+
+@pytest.mark.asyncio
+async def test_chat_routes_onboarding_sessions_to_the_onboarding_agent(
+    client, fake_supabase, monkeypatch
+):
+    """A session with kind='onboarding' streams through the onboarding agent's
+    script; no cards or panel data reach its deps."""
+    fake_supabase.results[("sessions", "select")] = [
+        active_session_response(kind="onboarding", id="sess-onb")
+    ]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    captured: dict[str, Any] = {}
+
+    class CapturingOnboarding(FakeTutorAgent):
+        @contextlib.asynccontextmanager
+        async def run_stream(self, _prompt, deps=None, **_kwargs):
+            captured["prompt_len"] = len(_prompt)
+            captured["deps"] = deps
+            yield FakeStreamResult(["Hi! Why are you learning Spanish?"])
+
+    monkeypatch.setattr(voca_main, "onboarding_agent", CapturingOnboarding([]))
+
+    response = await client.post(
+        "/chat", json={"message": "hola", "session_id": "sess-onb"}, headers=AUTH
+    )
+    assert response.status_code == 200
+    events = sse_events(response.text)
+    deltas = [event["text"] for event in events if event["type"] == "delta"]
+    assert "".join(deltas) == "Hi! Why are you learning Spanish?"
+    deps = captured["deps"]
+    assert deps["user_profile"]["target_language"] == "es"
+    # Onboarding deps carry no due cards / panel state.
+    assert "due_cards" not in deps
+    assert "current_panel" not in deps
+
+
+@pytest.mark.asyncio
+async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypatch, fake_supabase):
+    """The onboarding agent's onboarding_complete event (its finish tool) streams
+    through and finalizes onboarding server-side: onboarded_at stamped, the
+    guided session closed."""
+    fake_supabase.results[("sessions", "select")] = [
+        active_session_response(kind="onboarding", id="sess-onb")
+    ]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+
+    class FinishingOnboarding(FakeTutorAgent):
+        @contextlib.asynccontextmanager
+        async def run_stream(self, _prompt, deps=None, **_kwargs):
+            await deps["events"].put({"type": "event", "kind": "onboarding_complete", "data": {}})
+            if deps.get("record_event"):
+                await deps["record_event"]("onboarding_complete", {})
+            yield FakeStreamResult(["That was great — your tutor takes it from here!"])
+
+    monkeypatch.setattr(voca_main, "onboarding_agent", FinishingOnboarding([]))
+
+    response = await client.post(
+        "/chat", json={"message": "ok!", "session_id": "sess-onb"}, headers=AUTH
+    )
+    assert response.status_code == 200
+    kinds = [event["kind"] for event in sse_events(response.text) if event["type"] == "event"]
+    assert kinds == ["onboarding_complete"]
+    # onboarded_at stamped...
+    profile_updates = fake_supabase.updated_rows("profiles")
+    assert len(profile_updates) == 1
+    assert profile_updates[0]["filters"] == {"id": "user-1"}
+    assert profile_updates[0]["values"]["onboarded_at"]
+    # ...and the guided session closed.
+    session_updates = fake_supabase.updated_rows("sessions")
+    assert any(update["values"].get("status") == "completed" for update in session_updates)
+    # The event row itself is persisted for the replay walk.
+    payloads = [row.get("payload") for row in fake_supabase.inserted_rows("transcripts")]
+    assert {"kind": "onboarding_complete", "data": {}} in payloads

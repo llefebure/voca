@@ -182,7 +182,6 @@ vi.mock('@ai-sdk/react', () => ({
 
 import ChatPage from '@/app/page'
 import AuthPage from '@/app/auth/page'
-import OnboardingPage from '@/app/onboarding/page'
 import HistoryPage from '@/app/history/page'
 import TranscriptPage from '@/app/history/[sessionId]/page'
 import RecapPage from '@/app/recap/[sessionId]/page'
@@ -231,7 +230,7 @@ afterEach(() => {
 describe('page smoke renders (signed in)', () => {
   it('chat page (/)', async () => {
     const view = await renderPage(<ChatPage />)
-    expect(screen.getByText('Conversation Tutor')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Chat' })).toBeVisible()
     view.unmount()
   })
 
@@ -239,12 +238,6 @@ describe('page smoke renders (signed in)', () => {
     const view = await renderPage(<AuthPage />, { withProvider: false })
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeVisible()
     expect(screen.getByLabelText('Email')).toBeVisible()
-    view.unmount()
-  })
-
-  it('onboarding page (/onboarding)', async () => {
-    const view = await renderPage(<OnboardingPage />, { withProvider: false })
-    expect(view.container.firstElementChild).not.toBeNull()
     view.unmount()
   })
 

@@ -3,13 +3,13 @@
 import httpx
 import pytest
 from fsrs import Rating
+from supabase_auth.errors import AuthApiError, AuthRetryableError
 
 from voca import main as voca_main
 from voca.agents.post_session_agent import (
     CardCandidate,
     CardGrade,
     PostSessionResult,
-    ProfileUpdates,
     SessionRecap,
 )
 from voca.services.srs import new_card_state
@@ -49,19 +49,25 @@ def analyst_result() -> PostSessionResult:
             key_corrections=["ser vs estar"],
             next_time_preview="restaurant role play",
         ),
-        profile_updates=ProfileUpdates(interests="architecture"),
     )
 
 
 @pytest.mark.asyncio
 async def test_start_session_creates_active_session(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "es", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
     response = await client.post("/sessions/start", headers=AUTH)
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "active"
+    assert body["kind"] == "tutor"
+    assert body["greeting"] is None
 
     inserted = fake_supabase.inserted_rows("sessions")
-    assert inserted == [{"user_id": "user-1", "status": "active", "language": "es"}]
+    assert inserted == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "tutor"}
+    ]
     # Practice stamps "latest practiced": user_languages row + profile pointer.
     upserts = fake_supabase.upserted_rows("user_languages")
     assert len(upserts) == 1
@@ -71,16 +77,44 @@ async def test_start_session_creates_active_session(client, fake_supabase):
     assert fake_supabase.updated_rows("profiles") == [
         {"values": {"target_language": "es"}, "filters": {"id": "user-1"}}
     ]
+    # A tutor session writes no opening transcript line.
+    assert fake_supabase.inserted_rows("transcripts") == []
+
+
+@pytest.mark.asyncio
+async def test_start_session_covers_still_onboarded_users_with_the_onboarding_chat(
+    client, fake_supabase
+):
+    """A pending user (onboarded_at NULL) always gets the guided onboarding
+    conversation — greeting written as a tutor transcript row up front."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    response = await client.post("/sessions/start", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "onboarding"
+    assert "Why are you learning Spanish?" in body["greeting"]
+
+    assert fake_supabase.inserted_rows("sessions") == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "onboarding"}
+    ]
+    # The opener is a tutor transcript row, so restore replays it first.
+    transcripts = fake_supabase.inserted_rows("transcripts")
+    assert len(transcripts) == 1
+    assert transcripts[0]["speaker"] == "tutor"
+    assert transcripts[0]["text"] == body["greeting"]
+    assert "session_id" in transcripts[0]
 
 
 @pytest.mark.asyncio
 async def test_start_session_stamps_profile_language(client, fake_supabase):
     """The session inherits the language the profile points at — even non-default."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "fr"}]
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "fr", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
     response = await client.post("/sessions/start", headers=AUTH)
     assert response.status_code == 200
     assert fake_supabase.inserted_rows("sessions") == [
-        {"user_id": "user-1", "status": "active", "language": "fr"}
+        {"user_id": "user-1", "status": "active", "language": "fr", "kind": "tutor"}
     ]
     assert fake_supabase.upserted_rows("user_languages")[0]["language"] == "fr"
     assert fake_supabase.updated_rows("profiles") == [
@@ -104,6 +138,8 @@ async def test_list_sessions(client, fake_supabase):
             "end_time": None,
             "recap": {"a": 1},
             "language": "es",
+            "kind": None,
+            "greeting": None,
         }
     ]
     # Unfiltered list does not scope by language.
@@ -242,10 +278,10 @@ async def test_end_session_inserts_cards_and_updates_srs(
     assert recap_update["values"]["recap"]["new_cards"] == [
         {"type": "phrase", "front": "I am exhausted", "back": "estoy agotado"}
     ]
-    # Per-language profile upgrades go to user_languages, not profiles.
-    assert fake_supabase.upserted_rows("user_languages") == [
-        {"user_id": "user-1", "language": "es", "interests": "architecture"}
-    ]
+    # Per-language profile upgrades no longer go anywhere: learner details are
+    # inferred from conversation via the memory notebook, so /sessions/end has
+    # no user_languages or profiles writes beyond cards/reviews/recap.
+    assert fake_supabase.upserted_rows("user_languages") == []
     assert fake_supabase.updated_rows("profiles") == []
 
 
@@ -259,7 +295,6 @@ async def test_end_session_skips_not_attempted_cards(client, fake_supabase, monk
             key_corrections=[],
             next_time_preview="tomorrow",
         ),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -303,7 +338,6 @@ async def test_end_session_uses_session_language(client, fake_supabase, monkeypa
         new_cards=[],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(level="B2"),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -324,9 +358,9 @@ async def test_end_session_uses_session_language(client, fake_supabase, monkeypa
         "user_id": "user-1",
         "language": "fr",
     }
-    assert fake_supabase.upserted_rows("user_languages") == [
-        {"user_id": "user-1", "language": "fr", "level": "B2"}
-    ]
+    # The analyst's end run never writes learner fields anywhere.
+    assert fake_supabase.upserted_rows("user_languages") == []
+    assert fake_supabase.updated_rows("profiles") == []
 
 
 @pytest.mark.asyncio
@@ -355,7 +389,6 @@ async def test_end_session_drops_candidates_matching_existing_cards(
         ],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -420,7 +453,6 @@ async def test_end_session_collapses_duplicate_candidates(client, fake_supabase,
         ],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -538,7 +570,6 @@ async def test_end_session_sweeps_all_due_cards(client, fake_supabase, monkeypat
             CardGrade(card_id="card-2", outcome="recognition_pass", evidence="Estoy agotado")
         ],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -611,54 +642,35 @@ def test_rating_map_is_used_for_graded_outcomes():
 # --- Effective profile + language-scoped due cards -------------------------------
 
 
-def test_effective_profile_reads_the_user_language_row(fake_supabase):
-    """Level/goals/interests come solely from the language's user_languages row."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("user_languages", "select")] = [
-        {"level": "B1", "goals": "es goals", "interests": "es interests"}
-    ]
+def test_effective_profile_pins_the_requested_language(fake_supabase):
+    """target_language is pinned to the requested language; no learner-field reads.
 
-    effective = voca_main.fetch_effective_profile("user-1", "es")
-
-    assert effective["target_language"] == "es"  # pinned to the requested language
-    assert effective["level"] == "B1"
-    assert effective["goals"] == "es goals"
-    assert effective["interests"] == "es interests"
-    assert fake_supabase.select_filters_rows("user_languages")[-1] == {
-        "user_id": "user-1",
-        "language": "es",
-    }
-
-
-def test_effective_profile_partial_row_only_carries_its_fields(fake_supabase):
-    """A row that only sets goals yields exactly that — no other source exists."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("user_languages", "select")] = [{"goals": "fr goals"}]
+    Learner details (interests, level, aims) are inferred from conversation via
+    the memory notebook — the profile is identity + language pointer only.
+    """
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
     effective = voca_main.fetch_effective_profile("user-1", "fr")
 
-    assert effective["target_language"] == "fr"
-    assert effective["goals"] == "fr goals"
-    assert "level" not in effective
-    assert "interests" not in effective
+    assert effective["target_language"] == "fr"  # pinned to the requested language
 
 
-def test_effective_profile_without_row_yields_the_tutor_defaults_gap(fake_supabase):
-    """A language picked but never onboarded/practiced has no user_languages row:
-    no learner-context fields are returned, and the tutor agent's own defaults
-    (learn <language> / Intermediate (B1) / general topics) render instead."""
+def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
+    """No session language: the profile's pointer decides."""
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
-    fake_supabase.results[("user_languages", "select")] = []
 
-    # No language requested: the profile's pointer decides which row to fetch.
-    effective_es = voca_main.fetch_effective_profile("user-1", None)
-    assert effective_es["target_language"] == "es"
+    effective = voca_main.fetch_effective_profile("user-1", None)
 
-    # A brand-new language has no row either.
-    effective_pt = voca_main.fetch_effective_profile("user-1", "pt")
-    assert effective_pt["target_language"] == "pt"
-    for field in ("level", "goals", "interests"):
-        assert field not in effective_pt
+    assert effective["target_language"] == "es"
+
+
+def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
+    """A missing profile row (trigger failure) still yields a usable language."""
+    fake_supabase.results[("profiles", "select")] = []
+
+    effective = voca_main.fetch_effective_profile("user-1", None)
+
+    assert effective["target_language"] == voca_main.DEFAULT_LANGUAGE
 
 
 def test_fetch_due_cards_scopes_by_language(fake_supabase):
@@ -689,7 +701,6 @@ async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
         new_cards=[],
         reviewed_cards=[CardGrade(card_id="card-1", outcome="strong_pass", evidence="lo usó")],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -706,3 +717,203 @@ async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
         assert token not in serialized
     # The rating landed in the review log.
     assert fake_supabase.inserted_rows("card_reviews")[0]["rating"] == 4
+
+
+# --- Onboarding: language pick + the guided conversation -------------------------
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_picks_the_language(client, fake_supabase):
+    """A first pick writes the pointer, creates the guided conversation and
+    writes the opener as a tutor transcript row (restore plays it first)."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "onboarding"
+    assert body["language"] == "es"
+    assert "Why are you learning Spanish?" in body["greeting"]
+
+    # The pointer + practiced-language stamp went down with the pick.
+    assert fake_supabase.updated_rows("profiles") == [
+        {"values": {"target_language": "es"}, "filters": {"id": "user-1"}}
+    ]
+    upserts = fake_supabase.upserted_rows("user_languages")
+    assert upserts == [
+        {
+            "user_id": "user-1",
+            "language": "es",
+            "last_practiced_at": upserts[0]["last_practiced_at"],
+        }
+    ]
+    assert fake_supabase.inserted_rows("sessions") == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "onboarding"}
+    ]
+    transcripts = fake_supabase.inserted_rows("transcripts")
+    assert len(transcripts) == 1 and transcripts[0]["speaker"] == "tutor"
+    assert transcripts[0]["text"] == body["greeting"]
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_revalidates_the_language(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    response = await client.post("/onboarding/start", json={"language": "zz"}, headers=AUTH)
+    assert response.status_code == 400
+    assert not fake_supabase.inserted_rows("sessions")
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_rejoins_an_open_onboarding_conversation(client, fake_supabase):
+    """A pending user re-requesting (reload, double-click) rejoins their open
+    guided conversation instead of creating a second one."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-9",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session_id"] == "sess-9"
+    # Rejoin: no new session, no second greeting.
+    assert fake_supabase.inserted_rows("sessions") == []
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_accepts_a_bodyless_rejoin(client, fake_supabase):
+    """The /onboarding page's mount check rejoins a pending learner by POSTing
+    with NO JSON body at all — the endpoint must not 422 on the missing body
+    (it did while the request model was still required)."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-9",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/onboarding/start", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()["session_id"] == "sess-9"
+    assert fake_supabase.inserted_rows("sessions") == []
+    assert len(fake_supabase.inserted_rows("transcripts")) == 0
+    assert fake_supabase.updated_rows("profiles") == []
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_rejects_completed_onboarding(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "es", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 409
+    assert fake_supabase.inserted_rows("sessions") == []
+
+
+@pytest.mark.asyncio
+async def test_end_session_finalizes_onboarding_without_the_analyst(
+    client, fake_supabase, monkeypatch
+):
+    """Ending a guided onboarding session stamps completion; no cards, reviews,
+    recap, and no analyst run — a meta-conversation, never a lesson."""
+
+    async def fail_run(_prompt, deps=None, **_kwargs):
+        raise AssertionError("the analyst must never run on an onboarding session")
+
+    monkeypatch.setattr(voca_main.post_session_agent, "run", fail_run)
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-1",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/sessions/end", json={"session_id": "sess-1"}, headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"status": "session ended", "recap": None, "new_cards_count": 0}
+    # Onboarding state finalized: the stamp + closing the conversation.
+    profile_updates = fake_supabase.updated_rows("profiles")
+    assert len(profile_updates) == 1
+    assert profile_updates[0]["values"]["onboarded_at"]
+    assert fake_supabase.updated_rows("profiles")[0]["filters"] == {"id": "user-1"}
+    session_updates = fake_supabase.updated_rows("sessions")
+    assert any(update["values"].get("status") == "completed" for update in session_updates)
+    assert fake_supabase.inserted_rows("cards") == []
+    assert fake_supabase.inserted_rows("card_reviews") == []
+    # The analyst branch (transcript fetch etc.) never ran.
+    assert fake_supabase.select_filters_rows("transcripts") == []
+
+
+# --- Auth resilience: transient auth-service failures never 401 the learner ---
+
+
+def _stub_auth(monkeypatch, behavior):
+    """Replace the auth client's get_user with `behavior(token)`; counts calls."""
+    from types import SimpleNamespace
+
+    calls = {"n": 0}
+
+    def get_user(token):
+        calls["n"] += 1
+        return behavior(token)
+
+    monkeypatch.setattr(voca_main.supabase, "auth", SimpleNamespace(get_user=get_user))
+    monkeypatch.setattr(voca_main.time, "sleep", lambda _s: None)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_auth_transient_failure_is_503_not_401_after_retries(
+    client, fake_supabase, monkeypatch
+):
+    """An AuthRetryableError ("timed out" / auth container restarting) is NOT a
+    credential problem: it is retried, and exhaustion answers 503 — retryable,
+    while 401 would tell the learner their token is bad."""
+    calls = _stub_auth(
+        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0))
+    )
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 503
+    assert "momentarily unreachable" in response.json()["detail"]
+    assert calls["n"] == 3  # the attempts budget, not a single blind 401
+
+
+@pytest.mark.asyncio
+async def test_auth_recovers_from_a_blip_mid_retries(client, fake_supabase, monkeypatch):
+    """An auth-service blip that clears during the backoff never surfaces."""
+    from types import SimpleNamespace
+
+    state = {"failures_left": 2}
+
+    def behavior(_token):
+        if state["failures_left"] > 0:
+            state["failures_left"] -= 1
+            raise AuthRetryableError("timed out", 0)
+        return SimpleNamespace(user=SimpleNamespace(id="user-1"))
+
+    calls = _stub_auth(monkeypatch, behavior)
+
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 200
+    assert calls["n"] == 3  # two transient blips + one success
+
+
+@pytest.mark.asyncio
+async def test_auth_rejection_401s_immediately_without_retries(client, fake_supabase, monkeypatch):
+    """A definitive rejection (invalid/expired token) stays a fast 401 — no
+    retry budget wasted on a genuinely bad token."""
+    calls = _stub_auth(
+        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None))
+    )
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 401
+    assert calls["n"] == 1

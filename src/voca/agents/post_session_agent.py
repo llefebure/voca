@@ -27,9 +27,8 @@ _STATIC_INSTRUCTIONS = (
     "about, what the learner handled well and what needed help. Do not invent metrics "
     "like minutes spoken. Return the recap as the structured object the schema defines "
     "(positives, key_corrections, next_time_preview), never as a plain string.\n"
-    "4. PROFILE: Suggest updates to the user's profile based on evidence in the transcript "
-    "(e.g., newly mentioned interests, improved fluency). Leave fields you have no "
-    "evidence for unset.\n" + load("analyst", "memory.md") + "\n"
+    + load("analyst", "memory.md")
+    + "\n"
 )
 
 
@@ -59,19 +58,10 @@ class CardGrade(BaseModel):
     evidence: str = Field(description="The transcript line that justifies the outcome")
 
 
-class ProfileUpdates(BaseModel):
-    """Profile fields worth writing back; unset fields are not persisted."""
-
-    goals: str | None = Field(default=None, description="Updated goals, if evident")
-    interests: str | None = Field(default=None, description="Interests newly evident this session")
-    level: str | None = Field(default=None, description="Updated level estimate (A1-C2)")
-
-
 class PostSessionResult(BaseModel):
     new_cards: list[CardCandidate]
     reviewed_cards: list[CardGrade]
     recap: SessionRecap
-    profile_updates: ProfileUpdates
 
 
 class PostSessionDeps(TypedDict):
