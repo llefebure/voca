@@ -22,6 +22,7 @@ import type { ChatDataTypes, PanelInstance } from '@/lib/panel-events'
 import { cleanEscapedText } from '@/lib/panel-events'
 import { useLanguage } from '@/components/language-context'
 import { useSpeech } from '@/lib/use-speech'
+import { VoicePicker } from '@/components/voice-picker'
 import { DashboardLayout } from '@/components/dashboard-layout'
 import { Markdown } from '@/components/markdown'
 import { PanelPane } from '@/components/panel/panel-components'
@@ -663,6 +664,10 @@ function ChatView({
             rows={1}
           />
           <InputGroupAddon align="block-end" className="justify-end">
+            {/* The voice picker (named trigger) sits beside the speech mute
+                toggle; the pick is per-language and applies to every speak
+                path (lib/voice-pref.ts → /api/tts). */}
+            <VoicePicker lang={targetLanguage} />
             {/* Voice on/off lives with the other composition controls. */}
             <Tooltip>
               <TooltipTrigger

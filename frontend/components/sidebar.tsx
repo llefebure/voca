@@ -94,13 +94,16 @@ export function Sidebar() {
               <DropdownMenuCheckboxItem
                 key={row.language}
                 checked={row.language === activeLanguage}
-                onSelect={() => void toggleLanguage(row.language)}
+                onCheckedChange={() => void toggleLanguage(row.language)}
               >
                 {languageName(row.language)}
               </DropdownMenuCheckboxItem>
             ))}
             {supportedNotPracticed.map((lang) => (
-              <DropdownMenuItem key={lang.code} onSelect={() => void toggleLanguage(lang.code)}>
+              <DropdownMenuItem
+                key={lang.code}
+                onClick={() => void toggleLanguage(lang.code)}
+              >
                 {lang.name}
               </DropdownMenuItem>
             ))}

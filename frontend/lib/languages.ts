@@ -45,3 +45,26 @@ const TTS_BY_LANGUAGE: Record<LanguageCode, TtsConfig> = {
 export function ttsFor(code?: string | null): TtsConfig {
   return (code !== null && TTS_BY_LANGUAGE[code as LanguageCode]) || TTS_BY_LANGUAGE.es
 }
+
+// Native voices the speech model offers per language (from the phonon voice
+// catalogs: `ollama show phonon:40m-es` / `phonon:40m-fr` — every name is also
+// in the multilingual model's list; Ollama 400s any unknown voice). The user
+// picks one per language in the chat page's voice dropdown; the pick lives in
+// localStorage (lib/voice-pref.ts).
+export const VOICES_BY_LANGUAGE: Record<LanguageCode, string[]> = {
+  es: [
+    'Alba', 'Aldo', 'Alicia', 'Azucena', 'Borja', 'Candela', 'Celia', 'Danae',
+    'Guillermo', 'Iker', 'Izan', 'Jimena', 'Lalo', 'Leonel', 'Lucía-Sol',
+    'Marcos', 'Nerea', 'Nico', 'Noa', 'Nuno', 'Rebeca', 'Regina', 'Ulises',
+    'Ximena', 'Yael',
+  ],
+  fr: [
+    'Arnaud', 'Augustin', 'Baptiste', 'Coralie', 'Hélène', 'Jules', 'Lilou',
+    'Lucien', 'Marius', 'Maëlys', 'Ninon', 'Noémie', 'Orianne', 'Solène',
+    'Tiphaine',
+  ],
+}
+
+export function voicesFor(code?: string | null): string[] {
+  return (code !== null && VOICES_BY_LANGUAGE[code as LanguageCode]) || VOICES_BY_LANGUAGE.es
+}

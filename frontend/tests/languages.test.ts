@@ -6,6 +6,7 @@ import {
   SUPPORTED_LANGUAGES,
   languageName,
   ttsFor,
+  voicesFor,
 } from '@/lib/languages'
 
 // The DB's `public.language_code` domain in supabase/migrations/ is the single
@@ -43,6 +44,20 @@ describe('languages', () => {
     expect(ttsFor('fr')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Coralie' })
     // Unknown languages still resolve to a (sensible default) config.
     expect(ttsFor('de')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
+  })
+
+  it('voicesFor lists each language\'s native voices including the default', () => {
+    const es = voicesFor('es')
+    expect(es).toContain('Alicia')
+    expect(es).not.toContain('Hélène')
+    const fr = voicesFor('fr')
+    expect(fr).toContain('Coralie')
+    expect(fr).not.toContain('Alicia')
+    // Unknown languages still resolve to a (sensible default) catalog.
+    expect(voicesFor('de')).toEqual(es)
+    // The pinned TTS default is always a valid pick of its own catalog.
+    expect(es).toContain(ttsFor('es').voice)
+    expect(fr).toContain(ttsFor('fr').voice)
   })
 
   it('mirrors the language_code domain defined in the migrations', () => {
