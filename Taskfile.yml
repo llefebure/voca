@@ -46,6 +46,7 @@ tasks:
     desc: Ensure Supabase is running and migrated
     cmds:
       - task supabase-start
+      - task env:sync
       - task supabase-migrate
 
   stack:list:
@@ -54,7 +55,7 @@ tasks:
       - supabase stack list
 
   env:sync:
-    desc: Regenerate src/voca/.env, frontend/.env.local, .worktree.env from this worktree's local stack
+    desc: Regenerate src/voca/.env, frontend/.env.local, .worktree.env from this worktree's local stack (also runs on every dev start — stack mode assigns per-branch ports/keys, so a branch switch must re-sync before servers boot)
     cmds:
       - uv run python scripts/worktree_env.py sync
 

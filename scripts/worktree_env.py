@@ -11,7 +11,8 @@ current project and rewrites the untracked env files from its real values:
 - ``frontend/.env.local``  -> anon key / supabase URL / backend URL
 
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present
-in ``src/voca/.env`` (they are worktree-independent and usually copied from the
+in ``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
+(they are worktree-independent user overrides, usually copied from the
 main checkout once).
 
 Usage (all paths relative to the repo root whose env files are written):
@@ -205,12 +206,19 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
     ]
     write_kv(ENV_PATH, backend_env)
 
+    # The TTS_* overrides the voice feature reads server-side (per-language
+    # model/voice pins in frontend/lib/languages.ts) live here too: keep
+    # whatever the user set across syncs, after the generated keys.
+    frontend_preserved = {
+        k: v for k, v in read_kv(FRONTEND_ENV_PATH).items() if k.startswith("TTS_")
+    }
     write_kv(
         FRONTEND_ENV_PATH,
         [
             ("NEXT_PUBLIC_SUPABASE_URL", api_url),
             ("NEXT_PUBLIC_SUPABASE_ANON_KEY", anon_key),
             ("NEXT_PUBLIC_BACKEND_URL", f"http://localhost:{backend_port}"),
+            *sorted(frontend_preserved.items()),
         ],
     )
 
