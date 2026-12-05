@@ -33,5 +33,13 @@ export default defineConfig({
       use: { storageState: 'e2e/.auth/user.json' },
       dependencies: ['setup'],
     },
+    {
+      // The redesigned first-run flow (signup → pick → guided conversation).
+      // It forges its own fresh browser context (the smoke storage state is a
+      // fully onboarded user); it still depends on setup for the seeded stack.
+      name: 'onboarding',
+      testMatch: /onboarding\.spec\.mjs/,
+      dependencies: ['setup'],
+    },
   ],
 })

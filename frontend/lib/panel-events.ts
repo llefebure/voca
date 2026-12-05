@@ -18,6 +18,9 @@ export type ChatDataTypes = {
   status: { text: string }
   panel_shown: { panel: PanelInstance }
   panel_hidden: { panel_id: string }
+  /** The onboarding agent's conclusion (its finish tool): the page hands off
+   *  to the regular tutor once the reply settles. */
+  onboarding_complete: Record<string, never>
 }
 
 /**

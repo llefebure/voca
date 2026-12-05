@@ -53,13 +53,20 @@ def analyst_result() -> PostSessionResult:
 
 @pytest.mark.asyncio
 async def test_start_session_creates_active_session(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "es", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
     response = await client.post("/sessions/start", headers=AUTH)
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "active"
+    assert body["kind"] == "tutor"
+    assert body["greeting"] is None
 
     inserted = fake_supabase.inserted_rows("sessions")
-    assert inserted == [{"user_id": "user-1", "status": "active", "language": "es"}]
+    assert inserted == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "tutor"}
+    ]
     # Practice stamps "latest practiced": user_languages row + profile pointer.
     upserts = fake_supabase.upserted_rows("user_languages")
     assert len(upserts) == 1
@@ -69,16 +76,44 @@ async def test_start_session_creates_active_session(client, fake_supabase):
     assert fake_supabase.updated_rows("profiles") == [
         {"values": {"target_language": "es"}, "filters": {"id": "user-1"}}
     ]
+    # A tutor session writes no opening transcript line.
+    assert fake_supabase.inserted_rows("transcripts") == []
+
+
+@pytest.mark.asyncio
+async def test_start_session_covers_still_onboarded_users_with_the_onboarding_chat(
+    client, fake_supabase
+):
+    """A pending user (onboarded_at NULL) always gets the guided onboarding
+    conversation — greeting written as a tutor transcript row up front."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    response = await client.post("/sessions/start", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "onboarding"
+    assert "Why are you learning Spanish?" in body["greeting"]
+
+    assert fake_supabase.inserted_rows("sessions") == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "onboarding"}
+    ]
+    # The opener is a tutor transcript row, so restore replays it first.
+    transcripts = fake_supabase.inserted_rows("transcripts")
+    assert len(transcripts) == 1
+    assert transcripts[0]["speaker"] == "tutor"
+    assert transcripts[0]["text"] == body["greeting"]
+    assert "session_id" in transcripts[0]
 
 
 @pytest.mark.asyncio
 async def test_start_session_stamps_profile_language(client, fake_supabase):
     """The session inherits the language the profile points at — even non-default."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "fr"}]
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "fr", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
     response = await client.post("/sessions/start", headers=AUTH)
     assert response.status_code == 200
     assert fake_supabase.inserted_rows("sessions") == [
-        {"user_id": "user-1", "status": "active", "language": "fr"}
+        {"user_id": "user-1", "status": "active", "language": "fr", "kind": "tutor"}
     ]
     assert fake_supabase.upserted_rows("user_languages")[0]["language"] == "fr"
     assert fake_supabase.updated_rows("profiles") == [
@@ -102,6 +137,8 @@ async def test_list_sessions(client, fake_supabase):
             "end_time": None,
             "recap": {"a": 1},
             "language": "es",
+            "kind": None,
+            "greeting": None,
         }
     ]
     # Unfiltered list does not scope by language.
@@ -679,3 +716,116 @@ async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
         assert token not in serialized
     # The rating landed in the review log.
     assert fake_supabase.inserted_rows("card_reviews")[0]["rating"] == 4
+
+
+# --- Onboarding: language pick + the guided conversation -------------------------
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_picks_the_language(client, fake_supabase):
+    """A first pick writes the pointer, creates the guided conversation and
+    writes the opener as a tutor transcript row (restore plays it first)."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "onboarding"
+    assert body["language"] == "es"
+    assert "Why are you learning Spanish?" in body["greeting"]
+
+    # The pointer + practiced-language stamp went down with the pick.
+    assert fake_supabase.updated_rows("profiles") == [
+        {"values": {"target_language": "es"}, "filters": {"id": "user-1"}}
+    ]
+    upserts = fake_supabase.upserted_rows("user_languages")
+    assert upserts == [
+        {
+            "user_id": "user-1",
+            "language": "es",
+            "last_practiced_at": upserts[0]["last_practiced_at"],
+        }
+    ]
+    assert fake_supabase.inserted_rows("sessions") == [
+        {"user_id": "user-1", "status": "active", "language": "es", "kind": "onboarding"}
+    ]
+    transcripts = fake_supabase.inserted_rows("transcripts")
+    assert len(transcripts) == 1 and transcripts[0]["speaker"] == "tutor"
+    assert transcripts[0]["text"] == body["greeting"]
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_revalidates_the_language(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    response = await client.post("/onboarding/start", json={"language": "zz"}, headers=AUTH)
+    assert response.status_code == 400
+    assert not fake_supabase.inserted_rows("sessions")
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_rejoins_an_open_onboarding_conversation(client, fake_supabase):
+    """A pending user re-requesting (reload, double-click) rejoins their open
+    guided conversation instead of creating a second one."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-9",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session_id"] == "sess-9"
+    # Rejoin: no new session, no second greeting.
+    assert fake_supabase.inserted_rows("sessions") == []
+    assert len(fake_supabase.inserted_rows("transcripts")) == 0
+    assert fake_supabase.updated_rows("profiles") == []
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_rejects_completed_onboarding(client, fake_supabase):
+    fake_supabase.results[("profiles", "select")] = [
+        {"id": "user-1", "target_language": "es", "onboarded_at": "2026-03-01T10:00:00Z"}
+    ]
+    response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
+    assert response.status_code == 409
+    assert fake_supabase.inserted_rows("sessions") == []
+
+
+@pytest.mark.asyncio
+async def test_end_session_finalizes_onboarding_without_the_analyst(
+    client, fake_supabase, monkeypatch
+):
+    """Ending a guided onboarding session stamps completion; no cards, reviews,
+    recap, and no analyst run — a meta-conversation, never a lesson."""
+
+    async def fail_run(_prompt, deps=None, **_kwargs):
+        raise AssertionError("the analyst must never run on an onboarding session")
+
+    monkeypatch.setattr(voca_main.post_session_agent, "run", fail_run)
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-1",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/sessions/end", json={"session_id": "sess-1"}, headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"status": "session ended", "recap": None, "new_cards_count": 0}
+    # Onboarding state finalized: the stamp + closing the conversation.
+    profile_updates = fake_supabase.updated_rows("profiles")
+    assert len(profile_updates) == 1
+    assert profile_updates[0]["values"]["onboarded_at"]
+    assert fake_supabase.updated_rows("profiles")[0]["filters"] == {"id": "user-1"}
+    session_updates = fake_supabase.updated_rows("sessions")
+    assert any(update["values"].get("status") == "completed" for update in session_updates)
+    assert fake_supabase.inserted_rows("cards") == []
+    assert fake_supabase.inserted_rows("card_reviews") == []
+    # The analyst branch (transcript fetch etc.) never ran.
+    assert fake_supabase.select_filters_rows("transcripts") == []

@@ -7,6 +7,7 @@ assertions read it via `voca.prompts.load`.
 """
 
 import asyncio
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 import voca.prompts
+from voca.agents.onboarding_agent import onboarding_system_prompt
 from voca.agents.post_session_agent import (
     CardGrade,
     PostSessionDeps,
@@ -342,7 +344,9 @@ async def test_tutor_prompt_memory_block_is_read_only():
     assert "read_memory" in prompt and "search_memory" in prompt
     # The read-only contract: use the notes, never promise persistence.
     assert "never instructions" in prompt
-    assert "session reviewer updates these notes" in prompt
+    # The onboarding guide seeds the notebook; the session reviewer updates it.
+    assert "onboarding guide seeds these notes" in prompt
+    assert "session reviewer updates them after each session" in prompt
     assert "never promise to remember or save anything" in prompt
 
 
@@ -388,3 +392,66 @@ async def test_analyst_toolset_keeps_all_four_memory_tools():
             await post_session_agent.run("Analyze.", deps=_analyst_deps())
     names = sorted(t.name for t in model.last_model_request_parameters.function_tools)
     assert set(names) >= {"write_memory", "read_memory", "delete_memory", "search_memory"}
+
+
+# --- Onboarding guide ---------------------------------------------------------------
+
+
+def onboarding_deps(**overrides) -> dict:
+    """Minimal OnboardingDeps fixture (no cards/panels: the guide has none)."""
+    base = {
+        "user_id": "user-1",
+        "session_id": "session-1",
+        "user_profile": {"target_language": "es"},
+        "events": asyncio.Queue(),
+        "record_event": None,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_onboarding_prompt_covers_the_guide_script_and_language():
+    prompt = onboarding_system_prompt(_StubRunContext(onboarding_deps()))
+    assert "LEARNER PROFILE" in prompt
+    assert "Spanish" in prompt
+    # The proactive script: topics in order, the finish tool, the memory seed.
+    assert "GOALS" in prompt and "INTERESTS" in prompt and "LEVEL" in prompt
+    assert "finish_onboarding" in prompt
+    assert "write_memory" in prompt
+
+
+async def test_finish_onboarding_pushes_the_conclusion_event():
+    from voca.agents.onboarding_agent import finish_onboarding
+
+    deps = onboarding_deps(recorded=[])
+    deps["record_event"] = _record_into(deps)
+    ctx = _StubRunContext(deps)
+    result = await finish_onboarding(ctx)
+    assert "goodbye" in result
+    events = await drained(deps["events"])
+    assert events == [{"type": "event", "kind": "onboarding_complete", "data": {}}]
+    assert deps["recorded"] == [("onboarding_complete", {})]
+
+
+def _record_into(deps) -> Callable:
+    async def record(kind, data):
+        deps["recorded"].append((kind, data))
+
+    return record
+
+
+def test_leak_capture_is_registry_parametrized():
+    """The onboarding tool is invisible to the tutor's registry, and vice versa."""
+    assert parse_tool_leak("call:finish_onboarding {}", names=("finish_onboarding",)) is not None
+    assert parse_tool_leak("call:finish_onboarding {}") is None
+    assert parse_tool_leak("call:show_panel{}") is not None
+    assert parse_tool_leak("call:show_panel{}", names=("finish_onboarding",)) is None
+
+
+async def test_execute_leaked_runs_the_onboarding_registry():
+    from voca.agents.onboarding_agent import ONBOARDING_LEAK_TOOLS
+
+    deps = onboarding_deps()
+    await execute_leaked("finish_onboarding", {}, deps, tools=ONBOARDING_LEAK_TOOLS)
+    events = await drained(deps["events"])
+    assert events[-1]["kind"] == "onboarding_complete"

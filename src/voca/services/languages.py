@@ -20,3 +20,8 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
 def language_name(code: str | None) -> str:
     """Display name for a language code, falling back to the default language."""
     return SUPPORTED_LANGUAGES.get(code or "", SUPPORTED_LANGUAGES[DEFAULT_LANGUAGE])
+
+
+def is_supported_language(code: str | None) -> bool:
+    """Whether `code` is in the DB-canonical supported list (validate before writes)."""
+    return bool(code) and code in SUPPORTED_LANGUAGES

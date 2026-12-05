@@ -103,17 +103,54 @@ function ChatPageContent() {
   const searchParams = useSearchParams()
   const continueSessionId = searchParams.get('session')
 
-  // Auth check (the language lives in context).
+  // Auth + first-run gate. The profiles row exists (the on_auth_user_created
+  // trigger creates it at signup) with `target_language` NULL until the
+  // /onboarding picker writes it, and `onboarded_at` NULL until the guided
+  // onboarding conversation concludes. NULL pointer → the picker; picked but
+  // unstamped → funnel into that learner's (existing or newly created)
+  // onboarding conversation via its ?session= continue path.
+  const gateRunRef = React.useRef(false)
   React.useEffect(() => {
-    const checkUser = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
-        router.push('/auth')
+    if (gateRunRef.current) return
+    gateRunRef.current = true
+    void (async () => {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        if (!user) {
+          router.push('/auth')
+          return
+        }
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('target_language, onboarded_at')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (!profile?.target_language) {
+          router.replace('/onboarding')
+          return
+        }
+        if (!profile.onboarded_at) {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession()
+          const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${session?.access_token}` },
+          })
+          if (response.ok) {
+            const data = (await response.json()) as { session_id: string }
+            router.replace(`/?session=${data.session_id}`)
+            // Non-OK (e.g. the conclusion raced this fetch) falls through: the
+            // normal chat renders and onboarding state self-heals server-side.
+          }
+        }
+      } catch (error) {
+        // Gate failures never block the chat; onboarding state self-heals.
+        console.error('First-run gate failed:', error)
       }
-    }
-    checkUser()
+    })()
   }, [router])
 
   // The shared active-language pointer; falls back while the context loads.
@@ -331,9 +368,21 @@ function ChatView({
       headers: { Authorization: `Bearer ${session.access_token}` },
     })
     if (!response.ok) throw new Error('Failed to start a session')
-    const data = (await response.json()) as { session_id: string }
+    const data = (await response.json()) as { session_id: string; greeting?: string | null }
     sessionIdRef.current = data.session_id
     setSessionId(data.session_id)
+    if (data.greeting) {
+      // The onboarding conversation's opener (written server-side at session
+      // creation) enters the thread ahead of the just-sent user message.
+      lastSpokenRef.current = `greet-${data.session_id}` // opener is not replayed via TTS
+      setMessages([
+        {
+          id: `greet-${data.session_id}`,
+          role: 'assistant' as const,
+          parts: [{ type: 'text' as const, text: data.greeting }],
+        },
+      ])
+    }
     return data.session_id
   }
 
@@ -460,6 +509,38 @@ function ChatView({
     void speak(last.id, text, targetLanguage)
   }, [messages, muted, speak, status, targetLanguage])
 
+  // The guided onboarding's handoff: the onboarding agent's finish tool stamps
+  // onboarded_at server-side and streams the onboarding_complete event. Once
+  // the goodbye has settled, the page yields — the next message starts a
+  // regular tutor session (/sessions/start sees the stamp).
+  const [handoffArmed, setHandoffArmed] = React.useState(false)
+  React.useEffect(() => {
+    if (handoffArmed) return
+    if (entries.some(({ part }) => part.type === 'data-onboarding_complete')) {
+      setHandoffArmed(true)
+    }
+  }, [entries, handoffArmed])
+  React.useEffect(() => {
+    if (!handoffArmed || status !== 'ready') return
+    if (!sessionIdRef.current) {
+      // The thread was cleared already (New session/End) — nothing to hand off.
+      setHandoffArmed(false)
+      return
+    }
+    setHandoffArmed(false)
+    stop()
+    sessionIdRef.current = null
+    lastSpokenRef.current = null
+    setSessionId(null)
+    setMessages([])
+    setPanelUi({ seq: -1 })
+    toast({
+      title: 'You’re all set',
+      description: 'Your tutor takes it from here.',
+      type: 'success',
+    })
+  }, [handoffArmed, status, setMessages, stop])
+
   function handleTranslate(text: string) {
     void (async () => {
       try {
@@ -488,6 +569,7 @@ function ChatView({
     lastSpokenRef.current = null
     setMessages([])
     setPanelUi({ seq: -1 })
+    setHandoffArmed(false)
   }
 
   async function endSession() {
