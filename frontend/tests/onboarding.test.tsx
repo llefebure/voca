@@ -94,6 +94,7 @@ vi.mock('@/lib/use-speech', () => ({
 }))
 
 import ChatPage from '@/app/page'
+import AuthPage from '@/app/auth/page'
 import OnboardingPage from '@/app/onboarding/page'
 import { LanguageProvider } from '@/components/language-context'
 import { navigationState } from './helpers/test-navigation'
@@ -269,5 +270,31 @@ describe('language pick (/onboarding)', () => {
     renderPicker()
     await waitFor(() => expect(navigationState.replaces).toEqual(['/']))
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('auth entry routing', () => {
+  beforeEach(() => {
+    navigationState.pushes.length = 0
+    navigationState.replaces.length = 0
+  })
+
+  function renderAuth() {
+    // No LanguageProvider: the auth page lives outside it (not app-shell UI).
+    return render(<AuthPage />)
+  }
+
+  it('sign-up routes straight to the language picker (no / detour)', async () => {
+    renderAuth()
+    fireEvent.click(screen.getByText('Sign up')) // the mode toggle
+    fireEvent.submit(screen.getByRole('button', { name: 'Sign Up' }).closest('form')!)
+    await waitFor(() => expect(navigationState.pushes).toContain('/onboarding'))
+    expect(navigationState.pushes).not.toContain('/')
+  })
+
+  it('sign-in lands on / (the gate directs pending onboardings)', async () => {
+    renderAuth()
+    fireEvent.submit(screen.getByRole('button', { name: 'Sign In' }).closest('form')!)
+    await waitFor(() => expect(navigationState.pushes).toContain('/'))
   })
 })

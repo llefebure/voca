@@ -104,31 +104,40 @@ function ChatPageContent() {
   const searchParams = useSearchParams()
   const continueSessionId = searchParams.get('session')
 
-  // Auth + first-run gate. The profiles row exists (the on_auth_user_created
-  // trigger creates it at signup) with `target_language` NULL until the
-  // /onboarding picker writes it, and `onboarded_at` NULL until the guided
-  // onboarding conversation concludes. NULL pointer → the picker; picked but
-  // unstamped → funnel into that learner's (existing or newly created)
-  // onboarding conversation via its ?session= continue path.
+  // First-run gate. Signups land on /onboarding directly (the auth page);
+  // this gate only catches direct '/' visits and sign-ins: `target_language`
+  // NULL → the language picker, and a pointer with a NULL `onboarded_at` →
+  // funnel into that learner's (existing or newly created) guided
+  // conversation via its ?session= continue path.
+  // A failed profile read must NOT silently skip the redirect decision: it
+  // falls through to the normal chat (no hostage loops) — the state self-heals
+  // on the next '/' visit or via /onboarding's own mount check.
   const gateRunRef = React.useRef(false)
   React.useEffect(() => {
     if (gateRunRef.current) return
     gateRunRef.current = true
     void (async () => {
       try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
-        if (!user) {
+        const { data, error } = await supabase.auth.getUser()
+        const user = data?.user
+        if (error || !user) {
           router.push('/auth')
           return
         }
-        const { data: profile } = await supabase
+        const { data: profile, error: profileError } = await supabase
           .from('profiles')
           .select('target_language, onboarded_at')
           .eq('id', user.id)
           .maybeSingle()
+        if (profileError) {
+          // Transient read failure (churn, network): fall through — the normal
+          // chat renders and the decision self-heals on the next '/' visit or
+          // via /onboarding's own mount check. Never bounce on a failed read.
+          console.error('First-run gate: profile read failed:', profileError)
+          return
+        }
         if (!profile?.target_language) {
+          // Confirmed NULL pointer (row exists, language not picked).
           router.replace('/onboarding')
           return
         }
