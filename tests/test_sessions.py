@@ -475,7 +475,7 @@ async def test_end_session_collapses_duplicate_candidates(client, fake_supabase,
 # --- Deterministic card-harvest backstop -----------------------------------------
 
 
-def test_harvest_new_cards_caps_at_five_cards():
+def test_harvest_new_cards_caps_at_ten_cards():
     candidates = [
         CardCandidate(
             type="word",
@@ -484,11 +484,11 @@ def test_harvest_new_cards_caps_at_five_cards():
             source_sentence="s",
             reason="(b): tutor correction",
         )
-        for index in range(7)
+        for index in range(12)
     ]
     kept = voca_main.harvest_new_cards(candidates, [])
-    assert len(kept) == 5
-    assert [card.front for card in kept] == [f"word-{index}" for index in range(5)]
+    assert len(kept) == 10
+    assert [card.front for card in kept] == [f"word-{index}" for index in range(10)]
 
 
 def test_harvest_new_cards_normalizes_before_matching():
