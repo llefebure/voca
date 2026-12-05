@@ -54,6 +54,14 @@ tasks:
     cmds:
       - supabase stack list
 
+  stack:stop-all:
+    desc: 'Kill everything machine-wide: every managed Supabase stack (all branches/worktrees, incl. other checkouts), the legacy pre-stack-mode stack, and backend/frontend dev servers'
+    cmds:
+      - supabase stop --all --yes || true
+      - SUPABASE_EXPERIMENTAL_STACK=0 supabase stop --yes || true
+      - task stop-backend
+      - task stop-frontend
+
   env:sync:
     desc: Regenerate src/voca/.env, frontend/.env.local, .worktree.env from this worktree's local stack (also runs on every dev start — stack mode assigns per-branch ports/keys, so a branch switch must re-sync before servers boot)
     cmds:
