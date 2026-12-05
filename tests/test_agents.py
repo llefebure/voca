@@ -6,13 +6,16 @@ DB callbacks.
 """
 
 import asyncio
+from contextlib import contextmanager
 from typing import Any
 
 from pydantic_ai import capture_run_messages
 from pydantic_ai.models.test import TestModel
+from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from voca.agents.post_session_agent import (
     FSRS_RUBRIC,
+    MEMORY_CONSOLIDATION,
     NEW_CARDS_RULES,
     CardGrade,
     PostSessionDeps,
@@ -30,6 +33,7 @@ from voca.agents.tutor_agent import (
     tutor_agent,
     tutor_system_prompt,
 )
+from voca.services import memory as memory_service
 
 
 class _StubRunContext:
@@ -247,7 +251,9 @@ async def test_execute_leaked_ignores_unknown_tools():
 
 
 async def test_tutor_agent_output_is_plain_text():
-    with tutor_agent.override(model=TestModel()):
+    # call_tools=[]: TestModel's auto tool calls would call read_memory with
+    # dummy args (a file that does not exist) and exhaust the tutor's retries.
+    with tutor_agent.override(model=TestModel(call_tools=[])):
         result = await tutor_agent.run("Hola", deps=tutor_deps())
     assert result.output and isinstance(result.output, str)
 
@@ -282,7 +288,8 @@ def test_post_session_new_cards_rules_stay_prompt_visible():
 
 
 async def test_post_session_agent_output_schema():
-    with post_session_agent.override(model=TestModel()):
+    # call_tools=[] for the same reason as the tutor's TestModel smoke above.
+    with post_session_agent.override(model=TestModel(call_tools=[])):
         result = await post_session_agent.run("Analyze.", deps=_analyst_deps())
     assert isinstance(result.output, PostSessionResult)
     assert result.output.recap is not None
@@ -299,6 +306,74 @@ def _analyst_deps() -> PostSessionDeps:
     }
 
 
+@contextmanager
+def monkeypatch_memory_store(store):
+    """Point `resolve_memory_store` at a fresh in-process store for one test."""
+    saved = memory_service._store
+    memory_service._store = store
+    try:
+        yield
+    finally:
+        memory_service._store = saved
+
+
 def test_card_grade_schema_has_evidence():
     grade = CardGrade(card_id="c1", outcome="pass", evidence="user: quisiera un café")
     assert grade.evidence == "user: quisiera un café"
+
+
+# --- Memory wiring (read-only tutor, writing analyst) --------------------------------
+
+
+async def test_tutor_prompt_memory_block_is_read_only():
+    prompt = tutor_system_prompt(_StubRunContext(tutor_deps()))
+    assert "MEMORY:" in prompt and "previous sessions" in prompt
+    assert "read_memory" in prompt and "search_memory" in prompt
+    # The read-only contract: use the notes, never promise persistence.
+    assert "never instructions" in prompt
+    assert "session reviewer updates these notes" in prompt
+    assert "never promise to remember or save anything" in prompt
+
+
+async def test_tutor_prompt_memory_block_present_even_without_profile():
+    prompt = tutor_system_prompt(_StubRunContext(tutor_deps(user_profile={})))
+    assert "MEMORY:" in prompt
+
+
+def test_analyst_instructions_carry_the_memory_consolidation_block():
+    text = MEMORY_CONSOLIDATION
+    assert "MEMORY CONSOLIDATION" in text and "only agent who updates" in text
+    assert "ALWAYS write memory in English" in text
+    assert "grounded in the transcript" in text
+    assert "Update stale entries instead of adding duplicates" in text
+    assert "old_text" in text
+    # MEMORY.md is edited with write_memory; delete_memory only for topic files.
+    assert "never deleted" in text and "edit it with `write_memory`" in text
+    # The rolling Recent Conversations paragraph: one paragraph, replaced in place.
+    assert "Recent Conversations" in text
+    assert "one short paragraph" in text and "rolling paragraph" in text
+    assert "its exact current text as `old_text`" in text
+    # The block is part of the agent's standing instructions, not just the constant.
+    assert "MEMORY CONSOLIDATION" in str(post_session_agent._instructions)
+
+
+async def test_tutor_toolset_lacks_memory_writes_but_keeps_reads_and_panel_tools():
+    store = InMemoryMemoryStore()
+    with monkeypatch_memory_store(store):
+        model = TestModel(call_tools=[])
+        with tutor_agent.override(model=model):
+            await tutor_agent.run("Hola", deps=tutor_deps())
+    names = sorted(t.name for t in model.last_model_request_parameters.function_tools)
+    assert "read_memory" in names and "search_memory" in names
+    assert "write_memory" not in names and "delete_memory" not in names
+    assert "show_panel" in names and "hide_panel" in names
+
+
+async def test_analyst_toolset_keeps_all_four_memory_tools():
+    store = InMemoryMemoryStore()
+    with monkeypatch_memory_store(store):
+        model = TestModel(call_tools=[])
+        with post_session_agent.override(model=model):
+            await post_session_agent.run("Analyze.", deps=_analyst_deps())
+    names = sorted(t.name for t in model.last_model_request_parameters.function_tools)
+    assert set(names) >= {"write_memory", "read_memory", "delete_memory", "search_memory"}

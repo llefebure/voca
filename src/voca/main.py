@@ -17,6 +17,7 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +40,7 @@ from voca.agents.tutor_agent import (
 )
 from voca.services.languages import DEFAULT_LANGUAGE
 from voca.services.llm import LLM_BASE_URL, voca_model
+from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
 from voca.services.srs import (
     VOCA_RATING_MAP,
     new_card_state,
@@ -58,7 +60,16 @@ _LEAK_HOLD = 24
 # is never flushed past the marker.
 _LEAK_PASSTHROUGH_CAP = 4000
 
-app = FastAPI(title="Voca Backend")
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """Own the memory store's pool lifecycle (the agents resolve it per run)."""
+    await startup_tutor_memory()
+    yield
+    await shutdown_tutor_memory()
+
+
+app = FastAPI(title="Voca Backend", lifespan=_lifespan)
 
 # Logfire: FastAPI requests, outgoing httpx calls, and Pydantic AI agent runs.
 configure_telemetry(app)

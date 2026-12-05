@@ -6,7 +6,8 @@ stable ports and its own keys. This script starts (or attaches to) the
 current project and rewrites the untracked env files from its real values:
 
 - ``.worktree.env``        -> FRONTEND_PORT / BACKEND_PORT (Taskfile dotenv)
-- ``src/voca/.env``        -> SUPABASE_URL / service key + frontend CORS ports
+- ``src/voca/.env``        -> SUPABASE_URL / service key + SUPABASE_DB_URL (the
+  direct Postgres DSN the agent-memory store uses) + frontend CORS ports
 - ``frontend/.env.local``  -> anon key / supabase URL / backend URL
 
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present
@@ -171,6 +172,15 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
             f"Stack env map is missing {exc}; keys present: {sorted(stack_env)}"
         ) from exc
 
+    # Direct Postgres DSN: the agent-memory store (asyncpg) connects straight to
+    # Postgres, bypassing the Data API. `DB_URL` comes from the stack env; the
+    # fallback rebuilds it when only the port is known. Memory degrades
+    # gracefully in a checkout lacking it (no persistence), so absence warns
+    # instead of aborting.
+    db_url = stack_env.get("DB_URL")
+    if not db_url and stack_env.get("DB_PORT"):
+        db_url = f"postgresql://postgres:postgres@127.0.0.1:{stack_env['DB_PORT']}/postgres"
+
     front_urls = f"http://localhost:{frontend_port},http://127.0.0.1:{frontend_port}"
 
     preserved = {
@@ -184,6 +194,7 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
         ("FRONTEND_PORT", str(frontend_port)),
         ("BACKEND_PORT", str(backend_port)),
         ("VOCA_FRONTEND_URLS", front_urls),
+        *((k, v) for k, v in [("SUPABASE_DB_URL", db_url)] if v),
         *((k, preserved.get(k, default)) for k, default in LLM_ENV_DEFAULTS.items()),
         *((k, preserved.get(k, default)) for k, default in LOGFIRE_ENV_DEFAULTS.items()),
         *(

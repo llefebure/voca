@@ -13,8 +13,6 @@ import pytest
 from voca.agents.post_session_agent import PostSessionDeps, PostSessionResult, post_session_agent
 from voca.agents.tutor_agent import TutorDeps, tutor_agent
 
-ALL_BLOCK_TYPES = {"scenario", "text", "dialogue", "questions", "tasks", "word_bank"}
-
 
 def tutor_deps(**overrides) -> TutorDeps:
     base: TutorDeps = {
@@ -80,10 +78,13 @@ async def test_tutor_shows_menu_panel_when_role_playing_a_restaurant():
     ]
     assert panels, "the tutor must call show_panel for a menu request"
     panel = panels[0]["data"]["panel"]
+    # The canvas panel carries ONE markdown string (services/panel_content.py's
+    # normalize_panel: title + non-empty markdown; no blocks payload anymore).
     assert panel["title"].strip()
-    assert panel["blocks"], "the panel carries at least one content block"
-    for block in panel["blocks"]:
-        assert block["type"] in ALL_BLOCK_TYPES
+    assert panel["markdown"].strip(), "the panel carries real content"
+    assert "|" in panel["markdown"] or "-" in panel["markdown"], (
+        "a menu renders as markdown lists/tables"
+    )
 
 
 @pytest.mark.integration
