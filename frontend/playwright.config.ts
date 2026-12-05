@@ -41,5 +41,13 @@ export default defineConfig({
       testMatch: /onboarding\.spec\.mjs/,
       dependencies: ['setup'],
     },
+    {
+      // The onboarding handoff click-through with an intercepted /chat stream
+      // (deterministic; no live LLM). Authenticated like the smoke project.
+      name: 'handoff',
+      testMatch: /onboarding-handoff\.spec\.mjs/,
+      use: { storageState: 'e2e/.auth/user.json' },
+      dependencies: ['setup'],
+    },
   ],
 })

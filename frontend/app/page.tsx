@@ -7,6 +7,7 @@ import { DefaultChatTransport, type UIMessage } from 'ai'
 import { Suspense } from 'react'
 import {
   ArrowUpIcon,
+  ChevronRightIcon,
   FlagIcon,
   LanguagesIcon,
   MessageSquarePlusIcon,
@@ -476,6 +477,7 @@ function ChatView({
     if (submittingRef.current) return
     const text = input.trim()
     if (!text || status !== 'ready') return
+    if (handoffArmed) return // conclude via the handoff button, not the composer
     submittingRef.current = true
     setSubmitting(true)
     try {
@@ -509,10 +511,12 @@ function ChatView({
     void speak(last.id, text, targetLanguage)
   }, [messages, muted, speak, status, targetLanguage])
 
-  // The guided onboarding's handoff: the onboarding agent's finish tool stamps
-  // onboarded_at server-side and streams the onboarding_complete event. Once
-  // the goodbye has settled, the page yields — the next message starts a
-  // regular tutor session (/sessions/start sees the stamp).
+  // The guided onboarding's conclusion: the onboarding agent's finish tool
+  // stamps onboarded_at server-side and streams the onboarding_complete event.
+  // The farewell stays on screen (and the composer locks) — the actual handoff
+  // to the normal tutor happens only when the learner clicks through: the
+  // thread clears and the next message starts a regular session (/sessions/start
+  // sees the stamp).
   const [handoffArmed, setHandoffArmed] = React.useState(false)
   React.useEffect(() => {
     if (handoffArmed) return
@@ -520,26 +524,21 @@ function ChatView({
       setHandoffArmed(true)
     }
   }, [entries, handoffArmed])
-  React.useEffect(() => {
-    if (!handoffArmed || status !== 'ready') return
+
+  function meetTutor() {
+    if (streaming || submitting) return // the goodbye is still streaming/submitting
     if (!sessionIdRef.current) {
-      // The thread was cleared already (New session/End) — nothing to hand off.
       setHandoffArmed(false)
       return
     }
-    setHandoffArmed(false)
     stop()
+    setHandoffArmed(false)
     sessionIdRef.current = null
     lastSpokenRef.current = null
     setSessionId(null)
     setMessages([])
     setPanelUi({ seq: -1 })
-    toast({
-      title: 'You’re all set',
-      description: 'Your tutor takes it from here.',
-      type: 'success',
-    })
-  }, [handoffArmed, status, setMessages, stop])
+  }
 
   function handleTranslate(text: string) {
     void (async () => {
@@ -683,11 +682,28 @@ function ChatView({
         )}
       </div>
 
+      {/* The conclusion of the guided onboarding: the farewell stays visible
+          above; the learner clicks through to hand the floor to the tutor. */}
+      {handoffArmed && (
+        <div className="flex flex-col gap-2 border-t bg-primary/5 px-8 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">You&rsquo;re all set!</p>
+            <p className="truncate text-sm text-muted-foreground">
+              Your tutor knows your goals and interests now and takes over the regular chats.
+            </p>
+          </div>
+          <Button onClick={meetTutor} disabled={streaming || submitting} className="shrink-0">
+            Meet your tutor <ChevronRightIcon className="ml-1 h-4 w-4" />
+          </Button>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="border-t px-8 pt-3 pb-6">
         <InputGroup className="h-auto min-h-14 flex-col py-1">
           <InputGroupTextarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
+            disabled={handoffArmed}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
@@ -718,8 +734,9 @@ function ChatView({
             </Tooltip>
             {/* Ending is the step people miss: a red stop trigger right next to
                 the send button, only while a session is open and the tutor is
-                quiet (never during submit/stream). */}
-            {sessionId && !streaming && (
+                quiet (never during submit/stream, and never after the onboarding
+                conclusion — that session is closed server-side already). */}
+            {sessionId && !streaming && !handoffArmed && (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -740,7 +757,7 @@ function ChatView({
             <InputGroupButton
               variant="default"
               onClick={() => handleSubmit()}
-              disabled={!input.trim() || status !== 'ready' || submitting}
+              disabled={!input.trim() || status !== 'ready' || submitting || handoffArmed}
             >
               {streaming || submitting ? <Spinner /> : <ArrowUpIcon />}
             </InputGroupButton>

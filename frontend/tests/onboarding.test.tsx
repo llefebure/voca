@@ -62,18 +62,27 @@ vi.mock('next/navigation', async () => {
   return createNavigationMock('/')
 })
 
-// The chat view is inert without a real transport; stub its hooks like the
-// smoke suite does.
-vi.mock('@ai-sdk/react', () => ({
-  useChat: () => ({
-    messages: [],
-    sendMessage: vi.fn(async () => {}),
-    status: 'ready',
-    setMessages: vi.fn(),
-    stop: vi.fn(),
-    error: null,
-  }),
-}))
+// The chat view is inert without a real transport; stub its hooks with a
+// stateful messages list so handoff tests can inject a concluded onboarding.
+// Tests reach `__setChatMessages` through a cast (it exists only in the mock).
+vi.mock('@ai-sdk/react', () => {
+  let messages: unknown[] = []
+  return {
+    __setChatMessages: (rows: unknown[]) => {
+      messages = rows
+    },
+    useChat: () => ({
+      messages,
+      sendMessage: vi.fn(async () => {}),
+      status: 'ready',
+      setMessages: vi.fn((next: unknown) => {
+        messages = typeof next === 'function' ? next(messages) : next
+      }),
+      stop: vi.fn(),
+      error: null,
+    }),
+  }
+})
 vi.mock('@/lib/use-speech', () => ({
   useSpeech: () => ({
     muted: true,
@@ -106,9 +115,14 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   vi.unstubAllGlobals()
+  // Reset the module-closed chat message list between tests.
+  const chat = (await import('@ai-sdk/react')) as unknown as {
+    __setChatMessages: (rows: unknown[]) => void
+  }
+  chat.__setChatMessages([])
 })
 
 describe('first-run gate (the chat page)', () => {
@@ -148,6 +162,45 @@ describe('first-run gate (the chat page)', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(navigationState.replaces).toEqual([])
     expect(navigationState.pushes).toEqual([])
+  })
+
+  it('keeps the farewell on screen until the learner clicks through to the tutor', async () => {
+    seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: '2026-03-01T10:00:00Z' }
+    const chat = (await import('@ai-sdk/react')) as unknown as {
+      __setChatMessages: (rows: unknown[]) => void
+    }
+    chat.__setChatMessages([
+      { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'I love cooking.' }] },
+      {
+        id: 'm2',
+        role: 'assistant',
+        parts: [
+          { type: 'data-onboarding_complete', data: {} },
+          { type: 'text', text: 'Wonderful — your tutor takes it from here!' },
+        ],
+      },
+    ])
+    render(
+      <LanguageProvider>
+        <ChatPage />
+      </LanguageProvider>,
+    )
+
+    // The farewell stays visible (no abrupt auto-clear)...
+    // (waitFor over the whole assertion: the markdown render swaps the <p>
+    // element asynchronously, so findOne-then-assert can race the swap.)
+    await waitFor(() =>
+      expect(screen.getByText('Wonderful — your tutor takes it from here!')).toBeVisible(),
+    )
+    // ...behind an explicit handoff button.
+    expect(screen.getByRole('button', { name: /meet your tutor/i })).toBeEnabled()
+    // And the composer is locked while the conclusion is on screen.
+    expect(screen.getByRole('textbox', { name: /message/i })).toBeDisabled()
+    // The click-through itself is covered by e2e/onboarding-handoff.spec.mjs:
+    // for this subtree jsdom reports contradictory DOM connectivity (the node
+    // is in the container's own HTML yet reads as detached), so React event
+    // delegation cannot be simulated here — only a real browser is honest
+    // about the click.
   })
 })
 
