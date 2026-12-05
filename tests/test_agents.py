@@ -349,6 +349,10 @@ def test_analyst_instructions_carry_the_memory_consolidation_block():
     assert "old_text" in text
     # MEMORY.md is edited with write_memory; delete_memory only for topic files.
     assert "never deleted" in text and "edit it with `write_memory`" in text
+    # The rolling Recent Conversations paragraph: one paragraph, replaced in place.
+    assert "Recent Conversations" in text
+    assert "one short paragraph" in text and "rolling paragraph" in text
+    assert "its exact current text as `old_text`" in text
     # The block is part of the agent's standing instructions, not just the constant.
     assert "MEMORY CONSOLIDATION" in str(post_session_agent._instructions)
 

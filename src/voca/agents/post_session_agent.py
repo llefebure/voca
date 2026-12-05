@@ -53,6 +53,12 @@ MEMORY_CONSOLIDATION = (
     "    - `MEMORY.md` is the notebook itself and is never deleted: edit it with "
     "`write_memory` (append, or with `old_text`). `delete_memory` exists only for "
     "topic files you created and that no longer apply.\n"
+    "    - Keep a `## Recent Conversations` section in `MEMORY.md`: one short "
+    "paragraph (2-4 sentences) about the learner's recent conversations with the "
+    "tutor — what the last few sessions covered and how the learner did. After "
+    "each session, replace that paragraph in place (its exact current text as "
+    "`old_text`); never append to it and never let it become a log of past "
+    "paragraphs — it stays one rolling paragraph about the most recent sessions.\n"
     "    - Do not record anything that contradicts the transcript, and skip the "
     "consolidation entirely when the session gave you nothing durable.\n"
 )

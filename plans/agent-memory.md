@@ -55,7 +55,9 @@ harness 0.x release pins its exact `pydantic-ai-slim`).
   HIDE_WRITE_TOOLS]` — the harness's default guidance tells the model to save things
   proactively, so it is replaced by the read-only MEMORY block in `tutor_system_prompt`.
 - `post_session_agent`: `capabilities=[Memory(…)]` (all four tools) + the
-  `MEMORY_CONSOLIDATION` instructions block.
+  `MEMORY_CONSOLIDATION` instructions block (and within it: `MEMORY.md`
+  maintains a rolling `## Recent Conversations` paragraph — replaced in place via
+  `old_text` after every session, never a growing log).
 - `main.py`: FastAPI `lifespan` owning the pool.
 - Env plumbing: `scripts/worktree_env.py` writes `SUPABASE_DB_URL` from the stack
   env's `DB_URL`; `AGENTS.md` documents it.
