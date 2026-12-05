@@ -134,7 +134,7 @@ export default function OnboardingPage() {
             </Button>
             <p className="text-center text-sm text-muted-foreground">
               Next: a short chat so your tutor gets to know you — your goals, your interests,
-              nothing to type into forms.
+              etc.
             </p>
           </div>
         </CardContent>
