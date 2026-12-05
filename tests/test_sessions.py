@@ -782,6 +782,27 @@ async def test_onboarding_start_rejoins_an_open_onboarding_conversation(client, 
     assert body["session_id"] == "sess-9"
     # Rejoin: no new session, no second greeting.
     assert fake_supabase.inserted_rows("sessions") == []
+
+
+@pytest.mark.asyncio
+async def test_onboarding_start_accepts_a_bodyless_rejoin(client, fake_supabase):
+    """The /onboarding page's mount check rejoins a pending learner by POSTing
+    with NO JSON body at all — the endpoint must not 422 on the missing body
+    (it did while the request model was still required)."""
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_supabase.results[("sessions", "select")] = [
+        {
+            "id": "sess-9",
+            "user_id": "user-1",
+            "status": "active",
+            "language": "es",
+            "kind": "onboarding",
+        }
+    ]
+    response = await client.post("/onboarding/start", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()["session_id"] == "sess-9"
+    assert fake_supabase.inserted_rows("sessions") == []
     assert len(fake_supabase.inserted_rows("transcripts")) == 0
     assert fake_supabase.updated_rows("profiles") == []
 

@@ -230,7 +230,7 @@ afterEach(() => {
 describe('page smoke renders (signed in)', () => {
   it('chat page (/)', async () => {
     const view = await renderPage(<ChatPage />)
-    expect(screen.getByText('Conversation Tutor')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Chat' })).toBeVisible()
     view.unmount()
   })
 

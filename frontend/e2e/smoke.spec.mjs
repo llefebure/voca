@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test'
 // Every route: [path, heading the page must show]. If you add a page, add it
 // here — agents rely on this list to catch new-page breakage automatically.
 const ROUTES = [
-  ['/', 'Conversation Tutor'],
+  ['/', 'Chat'],
   ['/auth', 'Welcome Back'],
   ['/history', 'Session History'],
   ['/progress', 'Progress'],

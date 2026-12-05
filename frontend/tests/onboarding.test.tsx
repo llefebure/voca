@@ -4,11 +4,16 @@ import type { SupabaseMockOptions } from './helpers/supabase-mock'
 
 /**
  * The first-run onboarding contracts:
- * - the chat gate routes a NULL-pointer profile to /onboarding, and a picked
- *   but unstamped profile into its guided conversation via /onboarding/start
- *   + the ?session= continue path;
+ * - the chat gate routes ANY pending profile (no language, or language picked
+ *   without the conclusion stamp) to /onboarding — '/' never starts the
+ *   guided conversation itself;
  * - the picker writes the pointer through /onboarding/start with the chosen
- *   language and lands on `/?session=<id>`, reusing an open conversation.
+ *   language, then opens the guided conversation in its own modal right here;
+ * - a picked-but-unconcluded visitor to /onboarding rejoins the open modal
+ *   (idempotent bodyless rejoin);
+ * - the conversation's conclusion (`onboarding_complete`) keeps the farewell
+ *   on screen behind an explicit "Start chatting" button with the composer
+ *   locked — the click-through into the app is covered by e2e specs.
  *
  * The write itself is a backend endpoint (fetch) — stubbed per test.
  */
@@ -25,7 +30,7 @@ const seed = vi.hoisted(() => {
     onboardingStartResponse: {
       ok: true,
       status: 200,
-      body: { session_id: 'sess-onb', kind: 'onboarding' } as unknown,
+      body: { session_id: 'sess-onb', kind: 'onboarding', language: 'es' } as unknown,
     },
     tables: undefined as unknown as SupabaseMockOptions['tables'],
   }
@@ -33,20 +38,28 @@ const seed = vi.hoisted(() => {
     profiles: {
       maybeSingle: () => seedRef.profile,
     },
+    transcripts: {
+      // The modal chat's restore reads the transcript; empty is fine.
+      select: () => [],
+    },
   }
   return seedRef
 })
 
-// The picker/gate only read {ok, status, json()} off the response.
+// The picker/modal only read {ok, status, json()} off the response.
 type ResponseLike = { ok: boolean; status: number; json: () => Promise<unknown> }
 
 const fetchMock = vi.hoisted(() =>
   vi.fn(
-    async (_input?: RequestInfo | URL, _init?: RequestInit): Promise<ResponseLike> => ({
-      ok: seed.onboardingStartResponse.ok,
-      status: seed.onboardingStartResponse.status,
-      json: async () => seed.onboardingStartResponse.body,
-    }),
+    async (input?: RequestInfo | URL, init?: RequestInit): Promise<ResponseLike> => {
+      void input
+      void init
+      return {
+        ok: seed.onboardingStartResponse.ok,
+        status: seed.onboardingStartResponse.status,
+        json: async () => seed.onboardingStartResponse.body,
+      }
+    },
   ),
 )
 
@@ -62,8 +75,8 @@ vi.mock('next/navigation', async () => {
   return createNavigationMock('/')
 })
 
-// The chat view is inert without a real transport; stub its hooks with a
-// stateful messages list so handoff tests can inject a concluded onboarding.
+// The chat views are inert without a real transport; stub the hooks with a
+// stateful messages list so modal tests can inject a concluded onboarding.
 // Tests reach `__setChatMessages` through a cast (it exists only in the mock).
 vi.mock('@ai-sdk/react', () => {
   let messages: unknown[] = []
@@ -93,9 +106,9 @@ vi.mock('@/lib/use-speech', () => ({
   }),
 }))
 
-import ChatPage from '@/app/page'
 import AuthPage from '@/app/auth/page'
 import OnboardingPage from '@/app/onboarding/page'
+import ChatPage from '@/app/page'
 import { LanguageProvider } from '@/components/language-context'
 import { navigationState } from './helpers/test-navigation'
 
@@ -111,7 +124,7 @@ beforeEach(() => {
   seed.onboardingStartResponse = {
     ok: true,
     status: 200,
-    body: { session_id: 'sess-onb', kind: 'onboarding' },
+    body: { session_id: 'sess-onb', kind: 'onboarding', language: 'es' },
   }
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -136,20 +149,16 @@ describe('first-run gate (the chat page)', () => {
     await waitFor(() => expect(navigationState.replaces).toContain('/onboarding'))
   })
 
-  it('funnels a picked-but-unfinished learner into the guided conversation', async () => {
+  it('routes a picked-but-unfinished learner to /onboarding (the modal owns the conversation)', async () => {
     seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: null }
     render(
       <LanguageProvider>
         <ChatPage />
       </LanguageProvider>,
     )
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/onboarding/start'),
-        expect.objectContaining({ method: 'POST' }),
-      )
-      expect(navigationState.replaces).toContain('/?session=sess-onb')
-    })
+    await waitFor(() => expect(navigationState.replaces).toContain('/onboarding'))
+    // '/' starts no session and calls no onboarding endpoint.
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('renders the normal chat once onboarding has concluded', async () => {
@@ -164,45 +173,6 @@ describe('first-run gate (the chat page)', () => {
     expect(navigationState.replaces).toEqual([])
     expect(navigationState.pushes).toEqual([])
   })
-
-  it('keeps the farewell on screen until the learner clicks through to the tutor', async () => {
-    seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: '2026-03-01T10:00:00Z' }
-    const chat = (await import('@ai-sdk/react')) as unknown as {
-      __setChatMessages: (rows: unknown[]) => void
-    }
-    chat.__setChatMessages([
-      { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'I love cooking.' }] },
-      {
-        id: 'm2',
-        role: 'assistant',
-        parts: [
-          { type: 'data-onboarding_complete', data: {} },
-          { type: 'text', text: 'Wonderful — your tutor takes it from here!' },
-        ],
-      },
-    ])
-    render(
-      <LanguageProvider>
-        <ChatPage />
-      </LanguageProvider>,
-    )
-
-    // The farewell stays visible (no abrupt auto-clear)...
-    // (waitFor over the whole assertion: the markdown render swaps the <p>
-    // element asynchronously, so findOne-then-assert can race the swap.)
-    await waitFor(() =>
-      expect(screen.getByText('Wonderful — your tutor takes it from here!')).toBeVisible(),
-    )
-    // ...behind an explicit handoff button.
-    expect(screen.getByRole('button', { name: /meet your tutor/i })).toBeEnabled()
-    // And the composer is locked while the conclusion is on screen.
-    expect(screen.getByRole('textbox', { name: /message/i })).toBeDisabled()
-    // The click-through itself is covered by e2e/onboarding-handoff.spec.mjs:
-    // for this subtree jsdom reports contradictory DOM connectivity (the node
-    // is in the container's own HTML yet reads as detached), so React event
-    // delegation cannot be simulated here — only a real browser is honest
-    // about the click.
-  })
 })
 
 describe('language pick (/onboarding)', () => {
@@ -211,11 +181,7 @@ describe('language pick (/onboarding)', () => {
   })
 
   function renderPicker() {
-    return render(
-      <LanguageProvider>
-        <OnboardingPage />
-      </LanguageProvider>,
-    )
+    return render(<OnboardingPage />)
   }
 
   it('requires picking a language before Continue enables', async () => {
@@ -230,7 +196,7 @@ describe('language pick (/onboarding)', () => {
     expect(fetchMock).not.toHaveBeenCalled() // pick is client-side only
   })
 
-  it('starts the guided conversation for the picked language', async () => {
+  it('starts the guided conversation for the picked language, in the modal', async () => {
     renderPicker()
     fireEvent.click(screen.getByRole('button', { name: 'Spanish' }))
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
@@ -242,19 +208,76 @@ describe('language pick (/onboarding)', () => {
     })
     const [, init] = fetchMock.mock.calls[0]
     expect(JSON.parse(String(init?.body))).toEqual({ language: 'es' })
-    expect(navigationState.replaces).toEqual(['/?session=sess-onb'])
+    // No navigation: the guided conversation opens in this page's modal.
+    expect(navigationState.replaces).toEqual([])
+    await waitFor(() =>
+      expect(screen.getByText('A quick chat to get to know you')).toBeVisible(),
+    )
   })
 
   it("reuses the backend's open conversation id when one exists", async () => {
     seed.onboardingStartResponse = {
       ok: true,
       status: 200,
-      body: { session_id: 'sess-9', kind: 'onboarding' },
+      body: { session_id: 'sess-9', kind: 'onboarding', language: 'es' },
     }
     renderPicker()
     fireEvent.click(screen.getByRole('button', { name: 'Spanish' }))
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-    await waitFor(() => expect(navigationState.replaces).toEqual(['/?session=sess-9']))
+    await waitFor(() =>
+      expect(screen.getByText('A quick chat to get to know you')).toBeVisible(),
+    )
+    expect(navigationState.replaces).toEqual([])
+  })
+
+  it('rejoins a picked-but-unconcluded visitor in the modal without a body', async () => {
+    seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: null }
+    renderPicker()
+    await waitFor(() =>
+      expect(screen.getByText('A quick chat to get to know you')).toBeVisible(),
+    )
+    // The rejoin re-request carries no JSON body (idempotent, language known).
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init?.body).toBeUndefined()
+    expect(navigationState.replaces).toEqual([])
+  })
+
+  it('keeps the farewell on screen behind "Start chatting" and locks the composer', async () => {
+    seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: null }
+    // Inject the concluded thread BEFORE the render: the useChat stub holds a
+    // module-closed list, and its setMessages stub cannot trigger re-renders.
+    const chat = (await import('@ai-sdk/react')) as unknown as {
+      __setChatMessages: (rows: unknown[]) => void
+    }
+    chat.__setChatMessages([
+      { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'I love cooking.' }] },
+      {
+        id: 'm2',
+        role: 'assistant',
+        parts: [
+          { type: 'data-onboarding_complete', data: {} },
+          { type: 'text', text: 'Wonderful — your tutor takes it from here!' },
+        ],
+      },
+    ])
+    renderPicker()
+    await waitFor(() =>
+      expect(screen.getByText('A quick chat to get to know you')).toBeVisible(),
+    )
+
+    // The farewell stays visible (no abrupt auto-clear)...
+    await waitFor(() =>
+      expect(screen.getByText('Wonderful — your tutor takes it from here!')).toBeVisible(),
+    )
+    // ...behind an explicit handoff button that replaces the composer.
+    expect(screen.getByRole('button', { name: /start chatting/i })).toBeEnabled()
+    // And nothing can send while the conclusion is on screen.
+    expect(screen.queryByRole('textbox', { name: /message/i })).toBeNull()
+    // The click-through into the regular chat is covered by e2e specs: for
+    // the modal subtree jsdom reports contradictory DOM connectivity (the
+    // node is in the container's own HTML yet reads as detached), so React
+    // event delegation cannot be simulated here — only a real browser is
+    // honest about the click.
   })
 
   it('bails out to / when the backend reports onboarding already completed', async () => {
@@ -265,7 +288,7 @@ describe('language pick (/onboarding)', () => {
     await waitFor(() => expect(navigationState.replaces).toEqual(['/']))
   })
 
-  it('sends already-picked users home', async () => {
+  it('sends already-concluded users home', async () => {
     seed.profile = { id: 'test-user', target_language: 'es', onboarded_at: '2026-03-01T10:00:00Z' }
     renderPicker()
     await waitFor(() => expect(navigationState.replaces).toEqual(['/']))

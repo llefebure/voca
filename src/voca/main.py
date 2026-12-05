@@ -750,22 +750,25 @@ async def start_session(user=Depends(get_current_user)):
 
 
 @app.post("/onboarding/start", response_model=OnboardingStartResponse)
-async def onboarding_start(request: OnboardingStartRequest, user=Depends(get_current_user)):
+async def onboarding_start(
+    request: OnboardingStartRequest | None = None, user=Depends(get_current_user)
+):
     """Create the guided onboarding conversation after the language pick (or
     rejoin it when one is already open — the request is safe to re-send).
 
     Called by the /onboarding picker (which supplies `language` for a first
-    pick) and by the chat page's gate for a pending learner who arrived at /
-    directly.
+    pick) and, with NO body at all, by the picker's mount check to rejoin an
+    open conversation — hence the fully optional body model.
     """
     profile = await asyncio.to_thread(fetch_profile_by, user.id)
     if (profile or {}).get("onboarded_at"):
         raise HTTPException(status_code=409, detail="Onboarding already completed")
     language = (profile or {}).get("target_language")
+    requested_language = request.language if request is not None else None
     if not language:
-        if not is_supported_language(request.language):
+        if not is_supported_language(requested_language):
             raise HTTPException(status_code=400, detail="Choose a supported language")
-        language = request.language
+        language = requested_language
         # The pick is the pointer write — same stamps as starting practice so
         # the language switcher and the next login agree.
         now = datetime.now(UTC).isoformat()

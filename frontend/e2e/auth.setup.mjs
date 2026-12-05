@@ -15,7 +15,7 @@ setup('authenticate', async ({ page }) => {
   await page.getByLabel('Email').fill(TEST_EMAIL)
   await page.getByLabel('Password').fill(TEST_PASSWORD)
   await page.getByRole('button', { name: 'Sign In' }).click()
-  await expect(page.getByRole('heading', { name: 'Conversation Tutor' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chat' })).toBeVisible()
   await page.waitForTimeout(1_000) // let the dashboard settle
   await page.context().storageState({ path: authFile })
 })
