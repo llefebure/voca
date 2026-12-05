@@ -215,3 +215,78 @@ async def test_post_session_corrected_item_yields_card_citing_transcript():
     for card in result.output.new_cards:
         # Cards must cite real transcript lines, not invent sentences.
         assert card.source_sentence in transcript_text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_post_session_uncertain_item_the_tutor_corrected_yields_card():
+    """The learner says a literal translation, asks if it is correct, and the tutor
+    supplies the real phrase — uncertainty + correction must yield a card whose
+    back is the tutor's version."""
+    transcript = [
+        {"speaker": "tutor", "text": "¡Hola Alex! ¿Qué planes tienes para agosto?"},
+        {
+            "speaker": "user",
+            "text": "Creo que tengo doce semanas de dejar en mi trabajo. ¿Es correcto eso?",
+        },
+        {
+            "speaker": "tutor",
+            "text": "Casi: 'dejar' es un verbo, no el sustantivo. Para el descanso del trabajo "
+            "decimos 'días libres' o 'permiso': 'Tengo doce semanas de permiso'. "
+            "¿Qué harás en ese tiempo?",
+        },
+        {"speaker": "user", "text": "Voy a viajar por España con mi familia, seguro."},
+    ]
+    deps: PostSessionDeps = {
+        "user_id": "user-1",
+        "session_id": "session-1",
+        "target_language": "es",
+        "transcript": transcript,
+        "due_cards": [],
+        "existing_cards": [],
+    }
+    result = await post_session_agent.run("Analyze the session.", deps=deps)
+    assert isinstance(result.output, PostSessionResult)
+    assert result.output.new_cards, "an uncertainty item the tutor corrected must become a card"
+    # The card teaches the tutor's phrase, not the learner's literal translation.
+    backs = " ".join(card.back for card in result.output.new_cards)
+    assert "permiso" in backs or "días libres" in backs
+    transcript_text = " ".join(message["text"] for message in transcript)
+    for card in result.output.new_cards:
+        assert card.source_sentence in transcript_text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_post_session_confirmed_after_uncertainty_still_yields_card():
+    """Asking 'is that correct?' is uncertainty even when the tutor simply confirms
+    the phrase — the ALWAYS-CARD RULE covers it, so a card must exist anyway."""
+    phrase = "Tengo doce semanas de permiso"
+    transcript = [
+        {"speaker": "tutor", "text": "¡Hola Alex! ¿Qué planes tienes para agosto?"},
+        {
+            "speaker": "user",
+            "text": f"Quiero decir que tengo doce semanas de vacaciones pagadas. {phrase} ¿Es correcto?",
+        },
+        {
+            "speaker": "tutor",
+            "text": f"¡Sí, {phrase} es perfectamente correcto! También puedes decir "
+            "'tengo doce semanas de vacaciones pagadas'. ¿A dónde irás?",
+        },
+        {"speaker": "user", "text": "A la costa, con mi familia, sin duda."},
+    ]
+    deps: PostSessionDeps = {
+        "user_id": "user-1",
+        "session_id": "session-1",
+        "target_language": "es",
+        "transcript": transcript,
+        "due_cards": [],
+        "existing_cards": [],
+    }
+    result = await post_session_agent.run("Analyze the session.", deps=deps)
+    assert isinstance(result.output, PostSessionResult)
+    assert result.output.new_cards, (
+        "an uncertainty item the tutor merely confirmed must still become a card"
+    )
+    cards_text = " ".join(f"{c.front} {c.back}" for c in result.output.new_cards)
+    assert "permiso" in cards_text or "vacaciones" in cards_text
