@@ -2,21 +2,21 @@
 
 Fully offline: instructions functions run against a stub RunContext, agent runs
 use pydantic-ai's TestModel (no LLM calls), and the tutor's tools run with fake
-DB callbacks.
+DB callbacks. Static prompt prose lives in src/voca/prompts/**.md — rule-block
+assertions read it via `voca.prompts.load`.
 """
 
 import asyncio
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from pydantic_ai import capture_run_messages
 from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
+import voca.prompts
 from voca.agents.post_session_agent import (
-    FSRS_RUBRIC,
-    MEMORY_CONSOLIDATION,
-    NEW_CARDS_RULES,
     CardGrade,
     PostSessionDeps,
     PostSessionResult,
@@ -33,6 +33,7 @@ from voca.agents.tutor_agent import (
     tutor_agent,
     tutor_system_prompt,
 )
+from voca.prompts import load
 from voca.services import memory as memory_service
 
 
@@ -72,12 +73,24 @@ async def drained(queue: asyncio.Queue) -> list[dict[str, Any]]:
 
 MENU_MARKDOWN = "| Plato | Precio |\n| :--- | :--- |\n| Tacos | 60 |"
 
+# The prompt markdown files, relative to src/voca/prompts (README.md documents
+# the convention and is never sent to a model).
+_PROMPTS_DIR = Path(voca.prompts.__file__).resolve().parent
+
+
+def test_every_prompt_file_resolves_non_empty():
+    md_files = sorted(p for p in _PROMPTS_DIR.rglob("*.md") if p.name != "README.md")
+    assert md_files, "no prompt files found"
+    for path in md_files:
+        assert load(*path.relative_to(_PROMPTS_DIR).parts).strip(), f"empty: {path}"
+
 
 # --- Tutor prompts -------------------------------------------------------------------
 
 
 def test_tutor_prompt_includes_profile_and_conversational_rules():
     prompt = tutor_system_prompt(_StubRunContext(tutor_deps()))
+    assert "LEARNER PROFILE" in prompt
     assert "Spanish" in prompt and "travel to Spain" in prompt and "A2" in prompt
     assert "casual conversation" in prompt
     assert "NEVER attach example phrases" in prompt
@@ -87,6 +100,7 @@ def test_tutor_prompt_includes_profile_and_conversational_rules():
 
 def test_tutor_prompt_defaults_without_profile():
     prompt = tutor_system_prompt(_StubRunContext(tutor_deps(user_profile={})))
+    assert "LEARNER PROFILE" in prompt
     assert "learn Spanish" in prompt and "Intermediate (B1)" in prompt
 
 
@@ -276,7 +290,7 @@ def test_post_session_instructions_render_transcript_and_cards():
 
 
 def test_post_session_rubric_maps_transcript_to_fsrs():
-    text = FSRS_RUBRIC
+    text = load("analyst", "fsrs-rubric.md")
     for outcome in ("strong_pass", "pass", "recognition_pass", "miss", "not_attempted"):
         assert outcome in text
     for outcome_label in ("FSRS Easy", "FSRS Good", "FSRS Again"):
@@ -284,7 +298,8 @@ def test_post_session_rubric_maps_transcript_to_fsrs():
 
 
 def test_post_session_new_cards_rules_stay_prompt_visible():
-    assert "UNCERTAINTY" in NEW_CARDS_RULES and "(c) BETTER ALTERNATIVE" in NEW_CARDS_RULES
+    text = load("analyst", "new-cards.md")
+    assert "UNCERTAINTY" in text and "(c) BETTER ALTERNATIVE" in text
 
 
 async def test_post_session_agent_output_schema():
@@ -341,7 +356,7 @@ async def test_tutor_prompt_memory_block_present_even_without_profile():
 
 
 def test_analyst_instructions_carry_the_memory_consolidation_block():
-    text = MEMORY_CONSOLIDATION
+    text = load("analyst", "memory.md")
     assert "MEMORY CONSOLIDATION" in text and "only agent who updates" in text
     assert "ALWAYS write memory in English" in text
     assert "grounded in the transcript" in text
