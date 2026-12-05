@@ -103,3 +103,7 @@ frontend/e2e/.auth/
 frontend/e2e/.results/
 test-results/
 playwright-report/
+
+# Supabase CLI scratch (temp files, saved snippets)
+supabase/.temp/
+supabase/snippets/

@@ -146,7 +146,9 @@ export default function OnboardingPage() {
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-xl shadow-xl border-none bg-card">
+      {/* overflow-hidden clips the square primary header to the card's own
+          rounded corners (top included). */}
+      <Card className="w-full max-w-xl overflow-hidden shadow-xl border-none bg-card">
         <div className="bg-primary p-8 text-primary-foreground text-center">
           <div className="mx-auto w-14 h-14 rounded-full bg-primary-foreground/15 flex items-center justify-center mb-3">
             <LanguagesIcon className="h-7 w-7" />

@@ -24,7 +24,13 @@ export function languageName(code?: string | null): string {
 
 type TtsConfig = { model: string; voice: string }
 
-const TTS_BY_LANGUAGE: Record<LanguageCode, TtsConfig> = {
+// 'en' is a speech-only entry: the interface (and the onboarding chat) is
+// English regardless of the language being learned, so its spoken reply needs
+// an English voice. It is not a supported learning language — the voice picker
+// is per target language and ignores it.
+type TtsLanguage = LanguageCode | 'en'
+
+const TTS_BY_LANGUAGE: Record<TtsLanguage, TtsConfig> = {
   // One multilingual Ollama speech model serves every language (PCM WAV via
   // /v1/audio/speech). The API has no language flag — the model reads the
   // text and the voice supplies the speaker; a voice that does not speak the
@@ -32,6 +38,10 @@ const TTS_BY_LANGUAGE: Record<LanguageCode, TtsConfig> = {
   // native voice (catalog: `ollama show phonon:40m-multilingual`). Env
   // overrides (TTS_MODEL_<CODE> / TTS_VOICE_<CODE>) only matter inside the
   // TTS proxy route (server side).
+  en: {
+    model: process.env.TTS_MODEL_EN ?? 'phonon:40m-multilingual',
+    voice: process.env.TTS_VOICE_EN ?? 'Zoey',
+  },
   es: {
     model: process.env.TTS_MODEL_ES ?? 'phonon:40m-multilingual',
     voice: process.env.TTS_VOICE_ES ?? 'Alicia',
@@ -43,7 +53,7 @@ const TTS_BY_LANGUAGE: Record<LanguageCode, TtsConfig> = {
 }
 
 export function ttsFor(code?: string | null): TtsConfig {
-  return (code !== null && TTS_BY_LANGUAGE[code as LanguageCode]) || TTS_BY_LANGUAGE.es
+  return (code !== null && TTS_BY_LANGUAGE[code as TtsLanguage]) || TTS_BY_LANGUAGE.es
 }
 
 // Native voices the speech model offers per language (from the phonon voice

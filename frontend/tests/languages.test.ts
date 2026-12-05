@@ -43,6 +43,9 @@ describe('languages', () => {
   it('ttsFor returns the per-language speech model/voice', () => {
     expect(ttsFor('es')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
     expect(ttsFor('fr')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Coralie' })
+    // The English entry is speech-only (the interface language — used by the
+    // guided onboarding), never a learning-language option.
+    expect(ttsFor('en')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Zoey' })
     // Unknown languages still resolve to a (sensible default) config.
     expect(ttsFor('de')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
   })
