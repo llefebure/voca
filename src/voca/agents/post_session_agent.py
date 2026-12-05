@@ -2,9 +2,11 @@ from typing import NotRequired, TypedDict
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
+from pydantic_ai_harness import Memory
 
 from voca.services.languages import language_name
 from voca.services.llm import voca_model
+from voca.services.memory import analyst_memory_namespace, resolve_memory_store
 
 # NEW CARDS harvest rules: cards are born from need, not from completeness. Kept as a
 # module constant so tests can assert the rules stay prompt-visible.
@@ -29,6 +31,30 @@ NEW_CARDS_RULES = (
     "its `reason` must name the criterion that fired (a, b, or c) and quote the exact "
     "signal (the question, hesitation, or tutor reformulation). If the same item "
     "appears in several turns, create ONE card, not several.\n"
+)
+
+
+# MEMORY CONSOLIDATION: kept as a module constant so tests can assert the policy
+# stays prompt-visible. The analyst is the ONLY writer of the notebook; it runs at
+# /sessions/end, after the tutor's read-only session, and edits stale entries in
+# place instead of appending duplicates.
+MEMORY_CONSOLIDATION = (
+    "5. MEMORY CONSOLIDATION: your <memory> block is this learner's persistent "
+    "notebook, written after past sessions; you are the only agent who updates it. "
+    "Consolidate THIS session into the notebook, grounded in the transcript alone — "
+    "interests the learner showed or changed, level observations, grammar "
+    "strengths and weaknesses that were actually evidenced (not guessed), plus any "
+    "durable personal facts they shared. Rules you must keep:\n"
+    "    - ALWAYS write memory in English, whatever language the session was in.\n"
+    "    - Keep it concise: short durable facts, not session narration. A notebook "
+    "of a handful of lines per topic is ideal; leave one-line entries small.\n"
+    "    - Update stale entries instead of adding duplicates — prefer a `write_memory` "
+    "call with `old_text` that corrects or rewrites a wrong or outdated line in place.\n"
+    "    - `MEMORY.md` is the notebook itself and is never deleted: edit it with "
+    "`write_memory` (append, or with `old_text`). `delete_memory` exists only for "
+    "topic files you created and that no longer apply.\n"
+    "    - Do not record anything that contradicts the transcript, and skip the "
+    "consolidation entirely when the session gave you nothing durable.\n"
 )
 
 
@@ -130,8 +156,11 @@ post_session_agent = Agent(
         "(positives, key_corrections, next_time_preview), never as a plain string.\n"
         "4. PROFILE: Suggest updates to the user's profile based on evidence in the transcript "
         "(e.g., newly mentioned interests, improved fluency). Leave fields you have no "
-        "evidence for unset."
+        "evidence for unset.\n" + MEMORY_CONSOLIDATION,
     ),
+    capabilities=[
+        Memory(store_resolver=resolve_memory_store, namespace=analyst_memory_namespace),
+    ],
 )
 
 
