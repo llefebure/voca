@@ -2,8 +2,9 @@
 
 import { ChevronDownIcon } from 'lucide-react'
 
-import { languageName, voicesFor } from '@/lib/languages'
+import { languageName, previewLine, voicesFor } from '@/lib/languages'
 import { useVoicePref } from '@/lib/voice-pref'
+import { useSpeech } from '@/lib/use-speech'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,14 +17,22 @@ import {
 import { InputGroupButton } from '@/components/ui/input-group'
 
 /**
- * Speech-voice picker for the chat composer: a small dropdown beside the
- * mute toggle, labelled with the current voice for the active language.
- * Choices are the language's native voices (lib/languages.ts); the pick
- * persists per language in localStorage (lib/voice-pref.ts) and applies to
- * every speak path through /api/tts.
+ * Speech-voice picker for the chat top bar (beside "New session"): a small
+ * dropdown labelled with the current voice for the active language. Choices
+ * are the language's native voices (lib/languages.ts); picking one previews
+ * it with a canned intro line and persists per language in localStorage
+ * (lib/voice-pref.ts). Every speak path uses the pick via /api/tts.
  */
 export function VoicePicker({ lang }: { lang: string }) {
   const { voice, setVoice } = useVoicePref(lang)
+  const { speak } = useSpeech()
+
+  const pickVoice = (name: string) => {
+    setVoice(name)
+    // Preview: a canned intro line in the language, spoken by the picked voice
+    // (forced — explicit user intent plays even while tutor speech is muted).
+    void speak('voice-preview', previewLine(lang), lang, { voice: name, force: true })
+  }
 
   return (
     <DropdownMenu>
@@ -46,7 +55,7 @@ export function VoicePicker({ lang }: { lang: string }) {
           {/* One voice at a time — Base UI's RadioGroup selection event is
               onValueChange (Radix's onSelect does not exist in Base UI, see
               the sidebar's menu for the same pitfall fixed). */}
-          <DropdownMenuRadioGroup value={voice} onValueChange={(value) => setVoice(String(value))}>
+          <DropdownMenuRadioGroup value={voice} onValueChange={(value) => pickVoice(String(value))}>
             {voicesFor(lang).map((name) => (
               <DropdownMenuRadioItem key={name} value={name}>
                 {name}

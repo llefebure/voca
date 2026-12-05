@@ -68,3 +68,17 @@ export const VOICES_BY_LANGUAGE: Record<LanguageCode, string[]> = {
 export function voicesFor(code?: string | null): string[] {
   return (code !== null && VOICES_BY_LANGUAGE[code as LanguageCode]) || VOICES_BY_LANGUAGE.es
 }
+
+// One-sentence canned intro per language, played when the user picks a voice
+// in the chat top bar's voice dropdown so they can hear it right away.
+const VOICE_PREVIEW_BY_LANGUAGE: Record<LanguageCode, string> = {
+  es: '¡Hola! Así suena mi voz cuando te ayudo a practicar español.',
+  fr: 'Bonjour ! Voici à quoi ressemble ma voix quand je t\'aide à pratiquer le français.',
+}
+
+export function previewLine(code?: string | null): string {
+  return (
+    (code !== null && VOICE_PREVIEW_BY_LANGUAGE[code as LanguageCode]) ||
+    VOICE_PREVIEW_BY_LANGUAGE.es
+  )
+}

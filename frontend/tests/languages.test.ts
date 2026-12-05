@@ -5,6 +5,7 @@ import {
   DEFAULT_LANGUAGE,
   SUPPORTED_LANGUAGES,
   languageName,
+  previewLine,
   ttsFor,
   voicesFor,
 } from '@/lib/languages'
@@ -58,6 +59,13 @@ describe('languages', () => {
     // The pinned TTS default is always a valid pick of its own catalog.
     expect(es).toContain(ttsFor('es').voice)
     expect(fr).toContain(ttsFor('fr').voice)
+  })
+
+  it('previewLine gives each language a canned intro and falls back to the default', () => {
+    expect(previewLine('es')).toBe('¡Hola! Así suena mi voz cuando te ayudo a practicar español.')
+    expect(previewLine('fr')).toMatch(/^Bonjour !/)
+    expect(previewLine()).toBe(previewLine('es'))
+    expect(previewLine('de')).toBe(previewLine('es'))
   })
 
   it('mirrors the language_code domain defined in the migrations', () => {

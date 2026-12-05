@@ -584,16 +584,21 @@ function ChatView({
     <DashboardLayout
       title="Chat"
       actions={
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button variant="ghost" size="icon" onClick={startNewSession} disabled={streaming}>
-                <MessageSquarePlusIcon />
-              </Button>
-            }
-          />
-          <TooltipContent>New session</TooltipContent>
-        </Tooltip>
+        <>
+          {/* Speech voice: sits beside "New session" in the top bar; picking a
+              voice previews it audibly and persists it per language. */}
+          <VoicePicker lang={targetLanguage} />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant="ghost" size="icon" onClick={startNewSession} disabled={streaming}>
+                  <MessageSquarePlusIcon />
+                </Button>
+              }
+            />
+            <TooltipContent>New session</TooltipContent>
+          </Tooltip>
+        </>
       }
     >
       <div className="relative flex h-full w-full flex-col">
@@ -664,10 +669,6 @@ function ChatView({
             rows={1}
           />
           <InputGroupAddon align="block-end" className="justify-end">
-            {/* The voice picker (named trigger) sits beside the speech mute
-                toggle; the pick is per-language and applies to every speak
-                path (lib/voice-pref.ts → /api/tts). */}
-            <VoicePicker lang={targetLanguage} />
             {/* Voice on/off lives with the other composition controls. */}
             <Tooltip>
               <TooltipTrigger
