@@ -280,8 +280,8 @@ def sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-# The analyst is prompted for 0-5 cards; this cap also holds if it over-produces.
-MAX_NEW_CARDS = 5
+# The analyst is prompted for 0-10 cards; this cap also holds if it over-produces.
+MAX_NEW_CARDS = 10
 
 # `cards.type`'s CHECK — enforced here instead of letting LLM output violate it
 # and 500 session end.

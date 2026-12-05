@@ -298,6 +298,11 @@ def test_post_session_rubric_maps_transcript_to_fsrs():
 def test_post_session_new_cards_rules_stay_prompt_visible():
     text = load("analyst", "new-cards.md")
     assert "UNCERTAINTY" in text and "(c) BETTER ALTERNATIVE" in text
+    # Confirmation-seeking ("is that correct?") counts as uncertainty, and every
+    # uncertainty item must yield a card even when the tutor just confirms it.
+    assert "ALWAYS-CARD RULE" in text
+    for signal in ("is that right?", "did I say that correctly?", "does that sound natural?"):
+        assert signal in text
 
 
 async def test_post_session_agent_output_schema():
