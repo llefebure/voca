@@ -20,6 +20,9 @@ import { DEFAULT_LANGUAGE } from '@/lib/languages'
 export type PracticedLanguage = {
   language: string
   last_practiced_at: string | null
+  /** When the guided onboarding for this language concluded (NULL: picked but
+   * never finished — such languages never show in the picker). */
+  onboarded_at: string | null
 }
 
 const LanguageContext = React.createContext<LanguageContextValue | null>(null)
@@ -29,6 +32,8 @@ export type LanguageContextValue = {
   activeLanguage: string | null
   /** The user's language rows, most recently practiced first. */
   practicedLanguages: PracticedLanguage[]
+  /** The rows with a completed onboarding — the picker's language list. */
+  onboardedLanguages: PracticedLanguage[]
   /** True until the profile pointer + language rows have loaded. */
   loading: boolean
   /** Switch the target language; persists to profiles.target_language. */
@@ -116,6 +121,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
           { ...(rows.find((row) => row.language === code) ?? {
               language: code,
               last_practiced_at: null,
+              onboarded_at: null,
             }) },
         ]),
       )
@@ -123,9 +129,21 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     [activeLanguage],
   )
 
+  const onboardedLanguages = React.useMemo(
+    () => practicedLanguages.filter((row) => row.onboarded_at),
+    [practicedLanguages],
+  )
+
   const value = React.useMemo(
-    () => ({ activeLanguage, practicedLanguages, loading, toggleLanguage, refresh }),
-    [activeLanguage, practicedLanguages, loading, toggleLanguage, refresh],
+    () => ({
+      activeLanguage,
+      practicedLanguages,
+      onboardedLanguages,
+      loading,
+      toggleLanguage,
+      refresh,
+    }),
+    [activeLanguage, practicedLanguages, onboardedLanguages, loading, toggleLanguage, refresh],
   )
 
   return <LanguageContext value={value}>{children}</LanguageContext>

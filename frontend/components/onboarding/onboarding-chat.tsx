@@ -13,6 +13,7 @@ import {
 
 import { supabase } from '@/lib/supabase'
 import { languageName } from '@/lib/languages'
+import { BACKEND_URL } from '@/lib/api'
 import type { ChatDataTypes } from '@/lib/panel-events'
 import { useSpeech } from '@/lib/use-speech'
 import { Markdown } from '@/components/markdown'
@@ -235,6 +236,27 @@ export function OnboardingChat({
     )
   })
 
+  // The conclusion stays visible; the composer swaps for the handoff. The
+  // click calls /sessions/end as an idempotent backup — the agent's finish
+  // tool normally completes onboarding already (stamp + pointer), and a
+  // missed conclusion must not strand the learner outside the app.
+  const handleStartChatting = React.useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch(`${BACKEND_URL}/sessions/end`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ session_id: sessionId }),
+      })
+    } catch {
+      // The handoff never blocks on the backup; state self-heals via '/'.
+    }
+    onDone()
+  }, [sessionId, onDone])
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 flex-col">
@@ -269,7 +291,11 @@ export function OnboardingChat({
       {handoffArmed ? (
         <div className="flex flex-col gap-2 border-t bg-primary/5 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-semibold">You&rsquo;re all set!</p>
-          <Button onClick={onDone} disabled={streaming || submitting} className="shrink-0">
+          <Button
+            onClick={() => void handleStartChatting()}
+            disabled={streaming || submitting}
+            className="shrink-0"
+          >
             Start chatting <ChevronRightIcon className="ml-1 h-4 w-4" />
           </Button>
         </div>

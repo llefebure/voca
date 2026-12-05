@@ -38,13 +38,16 @@ import type { SupabaseMock } from './helpers/supabase-mock'
 const supabaseMock = supabase as unknown as SupabaseMock
 
 function Probe() {
-  const { activeLanguage, loading, practicedLanguages, toggleLanguage } = useLanguage()
+  const { activeLanguage, loading, practicedLanguages, onboardedLanguages, toggleLanguage } = useLanguage()
   return (
     <div>
       <div data-testid="loading">{String(loading)}</div>
       <div data-testid="active">{activeLanguage ?? 'none'}</div>
       <div data-testid="languages">
         {practicedLanguages.map((l) => `${l.language}@${l.last_practiced_at ?? '-'}`).join(',')}
+      </div>
+      <div data-testid="onboarded">
+        {onboardedLanguages.map((l) => l.language).join(',')}
       </div>
       <button onClick={() => void toggleLanguage('fr')}>toggle-fr</button>
       <button onClick={() => void toggleLanguage('es')}>toggle-es-same</button>
@@ -113,6 +116,20 @@ describe('LanguageProvider', () => {
     fireEvent.click(screen.getByText('toggle-es-same'))
     await waitFor(() => expect(supabaseMock.writes).toHaveLength(0))
     expect(screen.getByTestId('active')).toHaveTextContent('es')
+  })
+
+  it('onboardedLanguages keeps only rows with the onboarding stamp', async () => {
+    seed.userLanguages = [
+      { language: 'es', last_practiced_at: '2026-03-01T10:00:00Z', onboarded_at: '2026-02-01T10:00:00Z' },
+      { language: 'fr', last_practiced_at: '2026-03-05T10:00:00Z', onboarded_at: null },
+    ]
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    // fr is practiced but its onboarding never concluded — not in the picker list.
+    expect(screen.getByTestId('onboarded')).toHaveTextContent('es')
+    expect(screen.getByTestId('onboarded')).not.toHaveTextContent('fr')
+    // practicedLanguages stays the full row list with its existing contract.
+    expect(screen.getByTestId('languages')).toHaveTextContent('fr@2026-03-05T10:00:00Z')
   })
 
   it('toggleLanguage reverts the optimistic switch when the write fails', async () => {

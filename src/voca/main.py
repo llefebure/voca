@@ -423,7 +423,7 @@ class SessionActionRequest(BaseModel):
 
 
 class OnboardingStartRequest(BaseModel):
-    """The language to start onboarding in; None reuses the profile pointer."""
+    """The language to start onboarding in; a bodyless call only rejoins."""
 
     language: str | None = None
 
@@ -504,15 +504,28 @@ async def build_tutor_deps(
     return deps
 
 
-async def complete_onboarding(user_id: str, session_id: str) -> None:
-    """Stamp `onboarded_at` and close the onboarding conversation (idempotent).
+async def complete_onboarding(user_id: str, session_id: str, language: str) -> None:
+    """Stamp per-language onboarding, switch the pointer, close the session.
 
     Called by the onboarding agent's `finish_onboarding` tool (via the record
     event closure) and by /sessions/end when the learner bailed early — both
-    finalize onboarding, whichever ran first.
+    finalize onboarding, whichever ran first. Idempotent.
+
+    The pointer moves HERE, at completion — never at the pick — so an abandoned
+    pick can never strand the user on a language they never finished onboarding
+    (see plans/per-language-onboarding.md).
     """
     now = datetime.now(UTC).isoformat()
-    await db(supabase.table("profiles").update({"onboarded_at": now}).eq("id", user_id))
+    await db(
+        supabase.table("profiles")
+        .update({"onboarded_at": now, "target_language": language})
+        .eq("id", user_id)
+    )
+    await db(
+        supabase.table("user_languages").upsert(
+            {"user_id": user_id, "language": language, "onboarded_at": now}
+        )
+    )
     await db(
         supabase.table("sessions")
         .update({"status": "completed", "end_time": now})
@@ -523,16 +536,18 @@ async def complete_onboarding(user_id: str, session_id: str) -> None:
 async def build_onboarding_deps(
     user_id: str,
     session_id: str,
+    language: str,
     profile: dict[str, Any],
 ) -> TutorDeps:
     """The onboarding agent's deps: no cards or panels — its record_event
-    closure also intercepts the agent's conclusion and finalizes onboarding."""
+    closure also intercepts the agent's conclusion and finalizes onboarding
+    for the session's language."""
     events: asyncio.Queue = asyncio.Queue()
 
     async def record_event(kind: str, data: dict[str, Any]) -> None:
         if kind == "onboarding_complete":
             try:
-                await complete_onboarding(user_id, session_id)
+                await complete_onboarding(user_id, session_id, language)
             except Exception:
                 logger.exception("onboarding completion failed")
         try:
@@ -753,32 +768,18 @@ async def start_session(user=Depends(get_current_user)):
 async def onboarding_start(
     request: OnboardingStartRequest | None = None, user=Depends(get_current_user)
 ):
-    """Create the guided onboarding conversation after the language pick (or
-    rejoin it when one is already open — the request is safe to re-send).
+    """Create the guided onboarding conversation for a language (or rejoin an
+    open one — the request is safe to re-send).
 
-    Called by the /onboarding picker (which supplies `language` for a first
-    pick) and, with NO body at all, by the picker's mount check to rejoin an
-    open conversation — hence the fully optional body model.
+    Called by the /onboarding picker (which supplies `language`, first pick or
+    adding a language) and, with NO body at all, by the picker's mount check
+    to rejoin an open conversation — hence the fully optional body model.
+    Every language gets its own guided conversation: onboarding completions
+    stamp `user_languages.onboarded_at` (see plans/per-language-onboarding.md).
     """
-    profile = await asyncio.to_thread(fetch_profile_by, user.id)
-    if (profile or {}).get("onboarded_at"):
-        raise HTTPException(status_code=409, detail="Onboarding already completed")
-    language = (profile or {}).get("target_language")
     requested_language = request.language if request is not None else None
-    if not language:
-        if not is_supported_language(requested_language):
-            raise HTTPException(status_code=400, detail="Choose a supported language")
-        language = requested_language
-        # The pick is the pointer write — same stamps as starting practice so
-        # the language switcher and the next login agree.
-        now = datetime.now(UTC).isoformat()
-        await db(
-            supabase.table("user_languages").upsert(
-                {"user_id": user.id, "language": language, "last_practiced_at": now}
-            )
-        )
-        await db(supabase.table("profiles").update({"target_language": language}).eq("id", user.id))
-    # Rejoin before creating: two calls (double-click, reload) share one session.
+    # Rejoin before creating: two calls (double-click, reload) share one session
+    # — regardless of the body; the open conversation always wins.
     res = await db(
         supabase.table("sessions")
         .select("*")
@@ -791,19 +792,53 @@ async def onboarding_start(
     if res.data:
         session = res.data[0]
         return OnboardingStartResponse(
-            session_id=session["id"], language=session.get("language") or language
+            session_id=session["id"],
+            language=session.get("language") or DEFAULT_LANGUAGE,
         )
+    if requested_language is None:
+        # A bodyless call only rejoins: nothing open → nothing to resume (the
+        # page falls back to its pick step).
+        raise HTTPException(status_code=404, detail="No open onboarding conversation")
+    if not is_supported_language(requested_language):
+        raise HTTPException(status_code=400, detail="Choose a supported language")
+    # One guided conversation per language: an onboarded language is never
+    # re-onboarded (the picker never offers it; this is the API guard).
+    rows = await db(
+        supabase.table("user_languages")
+        .select("onboarded_at")
+        .eq("user_id", user.id)
+        .eq("language", requested_language)
+    )
+    if any((r or {}).get("onboarded_at") for r in (rows.data or [])):
+        raise HTTPException(
+            status_code=409, detail="That language is already onboarded"
+        )
+    # The pick stamps the language row; completion stamps onboarded_at and —
+    # only then — moves the pointer, so an abandoned pick strands nobody.
+    now = datetime.now(UTC).isoformat()
+    await db(
+        supabase.table("user_languages").upsert(
+            {"user_id": user.id, "language": requested_language, "last_practiced_at": now}
+        )
+    )
     created = await db(
         supabase.table("sessions").insert(
-            {"user_id": user.id, "status": "active", "language": language, "kind": "onboarding"}
+            {
+                "user_id": user.id,
+                "status": "active",
+                "language": requested_language,
+                "kind": "onboarding",
+            }
         )
     )
     if not created.data:
         raise HTTPException(status_code=500, detail="Failed to create session")
     session = created.data[0]
-    greeting = onboarding_greeting(language)
+    greeting = onboarding_greeting(requested_language)
     await asyncio.to_thread(insert_transcript, session["id"], "tutor", greeting)
-    return OnboardingStartResponse(session_id=session["id"], language=language, greeting=greeting)
+    return OnboardingStartResponse(
+        session_id=session["id"], language=requested_language, greeting=greeting
+    )
 
 
 @app.post("/sessions/end")
@@ -819,7 +854,9 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         # it is a meta-conversation. An end here (the agent's conclusion missed
         # or the learner bailed) just finalizes onboarding; the call is
         # idempotent with the agent's own finish tool.
-        await complete_onboarding(user.id, session["id"])
+        await complete_onboarding(
+            user.id, session["id"], session.get("language") or DEFAULT_LANGUAGE
+        )
         return {"status": "session ended", "recap": None, "new_cards_count": 0}
 
     transcript = await db(
@@ -943,7 +980,9 @@ async def chat(request: ChatRequest, user=Depends(get_current_user)):
     await asyncio.to_thread(insert_transcript, session["id"], "user", request.message)
 
     if session.get("kind") == "onboarding":
-        deps = await build_onboarding_deps(user.id, session["id"], profile)
+        deps = await build_onboarding_deps(
+            user.id, session["id"], language or DEFAULT_LANGUAGE, profile
+        )
         return sse_stream(
             tutor_frames(
                 onboarding_agent,
