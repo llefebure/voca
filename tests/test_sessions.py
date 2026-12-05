@@ -3,6 +3,7 @@
 import httpx
 import pytest
 from fsrs import Rating
+from supabase_auth.errors import AuthApiError, AuthRetryableError
 
 from voca import main as voca_main
 from voca.agents.post_session_agent import (
@@ -829,3 +830,69 @@ async def test_end_session_finalizes_onboarding_without_the_analyst(
     assert fake_supabase.inserted_rows("card_reviews") == []
     # The analyst branch (transcript fetch etc.) never ran.
     assert fake_supabase.select_filters_rows("transcripts") == []
+
+
+# --- Auth resilience: transient auth-service failures never 401 the learner ---
+
+
+def _stub_auth(monkeypatch, behavior):
+    """Replace the auth client's get_user with `behavior(token)`; counts calls."""
+    from types import SimpleNamespace
+
+    calls = {"n": 0}
+
+    def get_user(token):
+        calls["n"] += 1
+        return behavior(token)
+
+    monkeypatch.setattr(voca_main.supabase, "auth", SimpleNamespace(get_user=get_user))
+    monkeypatch.setattr(voca_main.time, "sleep", lambda _s: None)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_auth_transient_failure_is_503_not_401_after_retries(
+    client, fake_supabase, monkeypatch
+):
+    """An AuthRetryableError ("timed out" / auth container restarting) is NOT a
+    credential problem: it is retried, and exhaustion answers 503 — retryable,
+    while 401 would tell the learner their token is bad."""
+    calls = _stub_auth(
+        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0))
+    )
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 503
+    assert "momentarily unreachable" in response.json()["detail"]
+    assert calls["n"] == 3  # the attempts budget, not a single blind 401
+
+
+@pytest.mark.asyncio
+async def test_auth_recovers_from_a_blip_mid_retries(client, fake_supabase, monkeypatch):
+    """An auth-service blip that clears during the backoff never surfaces."""
+    from types import SimpleNamespace
+
+    state = {"failures_left": 2}
+
+    def behavior(_token):
+        if state["failures_left"] > 0:
+            state["failures_left"] -= 1
+            raise AuthRetryableError("timed out", 0)
+        return SimpleNamespace(user=SimpleNamespace(id="user-1"))
+
+    calls = _stub_auth(monkeypatch, behavior)
+
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 200
+    assert calls["n"] == 3  # two transient blips + one success
+
+
+@pytest.mark.asyncio
+async def test_auth_rejection_401s_immediately_without_retries(client, fake_supabase, monkeypatch):
+    """A definitive rejection (invalid/expired token) stays a fast 401 — no
+    retry budget wasted on a genuinely bad token."""
+    calls = _stub_auth(
+        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None))
+    )
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 401
+    assert calls["n"] == 1

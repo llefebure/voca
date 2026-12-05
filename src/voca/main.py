@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from supabase_auth.errors import AuthRetryableError
 
 from voca.agents.onboarding_agent import (
     ONBOARDING_LEAK_TOOLS,
@@ -59,6 +61,10 @@ from voca.services.supabase_client import supabase
 from voca.services.telemetry import configure_telemetry
 
 load_dotenv()
+
+# The auth-service verification is retried this many times on transient
+# failures (see get_current_user for why the final answer is 503, not 401).
+AUTH_VERIFY_ATTEMPTS = 3
 
 # How much of the streamed tail may still be forming a leaked tool call
 # (`<tool_code>` head, `call:<name>`): hidden until it resolves into a span.
@@ -101,17 +107,35 @@ app.add_middleware(
 
 
 def get_current_user(authorization: str | None = Header(None)):
-    """Resolve the Supabase JWT in the Authorization header to a user."""
+    """Resolve the Supabase JWT in the Authorization header to a user.
+
+    Transient auth-service failures raise AuthRetryableError ("timed out",
+    connection refused — e.g. the local auth container restarting): the token
+    itself is fine, so they are retried briefly and answered 503 (not 401)
+    once exhausted — the learner's message is retryable, not unauthorized.
+    A definitive rejection (invalid/expired token → AuthApiError) stays 401.
+    """
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        user = supabase.auth.get_user(token)
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
-    if not user or not user.user:
-        raise HTTPException(status_code=401, detail="Invalid token")
-    return user.user
+    last_retryable: AuthRetryableError | None = None
+    for attempt in range(AUTH_VERIFY_ATTEMPTS):
+        if attempt:
+            time.sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
+        try:
+            user = supabase.auth.get_user(token)
+        except AuthRetryableError as exc:
+            last_retryable = exc
+            continue
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
+        if not user or not user.user:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        return user.user
+    raise HTTPException(
+        status_code=503,
+        detail="The tutor's auth service is momentarily unreachable — please try again.",
+    ) from last_retryable
 
 
 # --- Small Supabase helpers -----------------------------------------------------------
