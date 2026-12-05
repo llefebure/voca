@@ -37,9 +37,8 @@ export function Sidebar() {
   const router = useRouter()
   const { activeLanguage, practicedLanguages, toggleLanguage } = useLanguage()
 
-  // The dropdown lists languages the user has actually added. Supported languages
-  // without a row yet (e.g. the active one after pre-migration onboarding) stay
-  // selectable; upcoming languages are only shown in the onboarding wizard.
+  // The dropdown lists languages the user has practiced. Supported languages
+  // without a row yet stay selectable.
   const practiced = new Set(practicedLanguages.map((row) => row.language))
   const supportedNotPracticed = SUPPORTED_LANGUAGES.filter((lang) => !practiced.has(lang.code))
 

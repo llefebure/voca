@@ -121,25 +121,16 @@ def fetch_profile_by(user_id: str) -> dict[str, Any]:
 
 
 def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any]:
-    """Profile pointer + the learner context for `language`, ready as agent `user_profile` deps.
+    """The user's profile as agent `user_profile` deps.
 
     `target_language` is pinned to `language` (None falls back to the profile's active
     language) so agents always speak of the session's language, not wherever the profile
-    happens to point. Level/goals/interests live solely in the `user_languages` row for
-    that language; when it doesn't exist yet (language picked, never onboarded/practiced),
-    the fields are simply absent and the tutor agent's own defaults render.
+    happens to point. Learner details (interests, approximate level, aims) are not stored
+    here — they are inferred from the conversation itself via the agents' memory notebook.
     """
     profile = fetch_profile_by(user_id)
     effective_language = language or profile.get("target_language") or DEFAULT_LANGUAGE
-    res = (
-        supabase.table("user_languages")
-        .select("level, goals, interests")
-        .eq("user_id", user_id)
-        .eq("language", effective_language)
-        .maybe_single()
-        .execute()
-    )
-    return {**profile, **(res.data or {}), "target_language": effective_language}
+    return {**profile, "target_language": effective_language}
 
 
 def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
@@ -709,15 +700,6 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
 
     for review in analysis.reviewed_cards:
         await apply_fsrs_review(review.card_id, user.id, session["id"], language, review.outcome)
-
-    profile_updates = analysis.profile_updates.model_dump(exclude_none=True)
-    if profile_updates:
-        # Per-language details (level/goals/interests) live in user_languages.
-        await db(
-            supabase.table("user_languages").upsert(
-                {"user_id": user.id, "language": language, **profile_updates}
-            )
-        )
 
     recap = analysis.recap.model_dump()
     # Words the learner actually produced this session — real data, unlike the

@@ -9,7 +9,6 @@ from voca.agents.post_session_agent import (
     CardCandidate,
     CardGrade,
     PostSessionResult,
-    ProfileUpdates,
     SessionRecap,
 )
 from voca.services.srs import new_card_state
@@ -49,7 +48,6 @@ def analyst_result() -> PostSessionResult:
             key_corrections=["ser vs estar"],
             next_time_preview="restaurant role play",
         ),
-        profile_updates=ProfileUpdates(interests="architecture"),
     )
 
 
@@ -242,10 +240,10 @@ async def test_end_session_inserts_cards_and_updates_srs(
     assert recap_update["values"]["recap"]["new_cards"] == [
         {"type": "phrase", "front": "I am exhausted", "back": "estoy agotado"}
     ]
-    # Per-language profile upgrades go to user_languages, not profiles.
-    assert fake_supabase.upserted_rows("user_languages") == [
-        {"user_id": "user-1", "language": "es", "interests": "architecture"}
-    ]
+    # Per-language profile upgrades no longer go anywhere: learner details are
+    # inferred from conversation via the memory notebook, so /sessions/end has
+    # no user_languages or profiles writes beyond cards/reviews/recap.
+    assert fake_supabase.upserted_rows("user_languages") == []
     assert fake_supabase.updated_rows("profiles") == []
 
 
@@ -259,7 +257,6 @@ async def test_end_session_skips_not_attempted_cards(client, fake_supabase, monk
             key_corrections=[],
             next_time_preview="tomorrow",
         ),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -303,7 +300,6 @@ async def test_end_session_uses_session_language(client, fake_supabase, monkeypa
         new_cards=[],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(level="B2"),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -324,9 +320,9 @@ async def test_end_session_uses_session_language(client, fake_supabase, monkeypa
         "user_id": "user-1",
         "language": "fr",
     }
-    assert fake_supabase.upserted_rows("user_languages") == [
-        {"user_id": "user-1", "language": "fr", "level": "B2"}
-    ]
+    # The analyst's end run never writes learner fields anywhere.
+    assert fake_supabase.upserted_rows("user_languages") == []
+    assert fake_supabase.updated_rows("profiles") == []
 
 
 @pytest.mark.asyncio
@@ -355,7 +351,6 @@ async def test_end_session_drops_candidates_matching_existing_cards(
         ],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -420,7 +415,6 @@ async def test_end_session_collapses_duplicate_candidates(client, fake_supabase,
         ],
         reviewed_cards=[],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -538,7 +532,6 @@ async def test_end_session_sweeps_all_due_cards(client, fake_supabase, monkeypat
             CardGrade(card_id="card-2", outcome="recognition_pass", evidence="Estoy agotado")
         ],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):
@@ -611,54 +604,35 @@ def test_rating_map_is_used_for_graded_outcomes():
 # --- Effective profile + language-scoped due cards -------------------------------
 
 
-def test_effective_profile_reads_the_user_language_row(fake_supabase):
-    """Level/goals/interests come solely from the language's user_languages row."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("user_languages", "select")] = [
-        {"level": "B1", "goals": "es goals", "interests": "es interests"}
-    ]
+def test_effective_profile_pins_the_requested_language(fake_supabase):
+    """target_language is pinned to the requested language; no learner-field reads.
 
-    effective = voca_main.fetch_effective_profile("user-1", "es")
-
-    assert effective["target_language"] == "es"  # pinned to the requested language
-    assert effective["level"] == "B1"
-    assert effective["goals"] == "es goals"
-    assert effective["interests"] == "es interests"
-    assert fake_supabase.select_filters_rows("user_languages")[-1] == {
-        "user_id": "user-1",
-        "language": "es",
-    }
-
-
-def test_effective_profile_partial_row_only_carries_its_fields(fake_supabase):
-    """A row that only sets goals yields exactly that — no other source exists."""
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("user_languages", "select")] = [{"goals": "fr goals"}]
+    Learner details (interests, level, aims) are inferred from conversation via
+    the memory notebook — the profile is identity + language pointer only.
+    """
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
     effective = voca_main.fetch_effective_profile("user-1", "fr")
 
-    assert effective["target_language"] == "fr"
-    assert effective["goals"] == "fr goals"
-    assert "level" not in effective
-    assert "interests" not in effective
+    assert effective["target_language"] == "fr"  # pinned to the requested language
 
 
-def test_effective_profile_without_row_yields_the_tutor_defaults_gap(fake_supabase):
-    """A language picked but never onboarded/practiced has no user_languages row:
-    no learner-context fields are returned, and the tutor agent's own defaults
-    (learn <language> / Intermediate (B1) / general topics) render instead."""
+def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
+    """No session language: the profile's pointer decides."""
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
-    fake_supabase.results[("user_languages", "select")] = []
 
-    # No language requested: the profile's pointer decides which row to fetch.
-    effective_es = voca_main.fetch_effective_profile("user-1", None)
-    assert effective_es["target_language"] == "es"
+    effective = voca_main.fetch_effective_profile("user-1", None)
 
-    # A brand-new language has no row either.
-    effective_pt = voca_main.fetch_effective_profile("user-1", "pt")
-    assert effective_pt["target_language"] == "pt"
-    for field in ("level", "goals", "interests"):
-        assert field not in effective_pt
+    assert effective["target_language"] == "es"
+
+
+def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
+    """A missing profile row (trigger failure) still yields a usable language."""
+    fake_supabase.results[("profiles", "select")] = []
+
+    effective = voca_main.fetch_effective_profile("user-1", None)
+
+    assert effective["target_language"] == voca_main.DEFAULT_LANGUAGE
 
 
 def test_fetch_due_cards_scopes_by_language(fake_supabase):
@@ -689,7 +663,6 @@ async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
         new_cards=[],
         reviewed_cards=[CardGrade(card_id="card-1", outcome="strong_pass", evidence="lo usó")],
         recap=SessionRecap(positives=[], key_corrections=[], next_time_preview="next"),
-        profile_updates=ProfileUpdates(),
     )
 
     async def fake_run(_prompt, deps=None, **_kwargs):

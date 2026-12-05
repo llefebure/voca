@@ -2,26 +2,20 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useRouter } from 'next/navigation'
-import { Target, Settings, Save, X } from 'lucide-react'
+import { Settings } from 'lucide-react'
 import { DashboardLayout } from '@/components/dashboard-layout'
 import { useLanguage } from '@/components/language-context'
-import { toast } from '@/components/ui/toast'
 import { languageName } from '@/lib/languages'
 
 export default function ProfilePage() {
-  const [isEditing, setIsEditing] = useState(false)
-  const [edited, setEdited] = useState<{ level?: string; goals?: string; interests?: string }>({})
   const [loading, setLoading] = useState(true)
   const router = useRouter()
-  // The profile page shows and edits the *active language's* learner details
-  // (level/goals/interests live per language in user_languages). Switching languages
-  // happens in the sidebar dropdown.
-  const { activeLanguage, practicedLanguages, refresh: refreshLanguages } = useLanguage()
+  // The active language pointer lives in profiles.target_language; switching
+  // languages happens in the sidebar dropdown.
+  const { activeLanguage } = useLanguage()
 
   useEffect(() => {
     const checkUser = async () => {
@@ -36,49 +30,6 @@ export default function ProfilePage() {
     }
     checkUser()
   }, [router])
-
-  // Learner details for the active language, from its user_languages row only —
-  // a language picked but never onboarded/practiced has no row yet and shows a
-  // blank form (the old profiles-level fallback columns are gone from the schema).
-  const activeRow = practicedLanguages.find((row) => row.language === activeLanguage)
-  const level = activeRow?.level ?? null
-  const goals = activeRow?.goals ?? null
-  const interests = activeRow?.interests ?? null
-
-  const startEditing = () => {
-    setEdited({ level: level ?? undefined, goals: goals ?? undefined, interests: interests ?? undefined })
-    setIsEditing(true)
-  }
-
-  const handleSave = async () => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user || !activeLanguage) throw new Error('Signed out')
-      // Per-language details upsert the user_languages row for the active language;
-      // last_practiced_at is intentionally not included (never reset by edit).
-      const { error } = await supabase.from('user_languages').upsert({
-        user_id: user.id,
-        language: activeLanguage,
-        level: edited.level ?? null,
-        goals: edited.goals ?? null,
-        interests: edited.interests ?? null,
-      })
-      if (error) throw error
-      await refreshLanguages()
-      setIsEditing(false)
-      toast({
-        title: "Profile Updated",
-        description: `Your ${languageName(activeLanguage)} learning profile has been saved.`,
-        type: "success",
-      })
-    } catch {
-      toast({
-        title: "Save Failed",
-        description: "Could not save your profile changes.",
-        type: "error",
-      })
-    }
-  }
 
   if (loading) return (
     <DashboardLayout title="Profile">
@@ -103,80 +54,6 @@ export default function ProfilePage() {
                 <p className="text-2xl font-bold">{languageName(activeLanguage)}</p>
                 <p className="text-xs text-muted-foreground">Switch languages from the sidebar.</p>
               </div>
-              <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground uppercase tracking-wider">Current Level</Label>
-                <p className="text-2xl font-bold">{level || 'Not set'}</p>
-              </div>
-              <Button 
-                className="w-full rounded-lg" 
-                variant={isEditing ? 'outline' : 'default'} 
-                onClick={() => (isEditing ? setIsEditing(false) : startEditing())}
-              >
-                {isEditing ? (
-                  <span className="flex items-center gap-2"><X className="h-4 w-4" /> Cancel</span>
-                ) : (
-                  'Edit Profile'
-                )}
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card className="md:col-span-2">
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Target className="h-5 w-5 text-muted-foreground" />
-                {languageName(activeLanguage)} Goals &amp; Interests
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {isEditing ? (
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <Label>Level</Label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {['A2', 'B1', 'B2', 'C1'].map((lvl) => (
-                        <Button
-                          key={lvl}
-                          variant={edited.level === lvl ? 'default' : 'outline'}
-                          onClick={() => setEdited({ ...edited, level: lvl })}
-                        >
-                          {lvl}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Goals</Label>
-                    <Input 
-                      value={edited.goals ?? ''} 
-                      onChange={(e) => setEdited({ ...edited, goals: e.target.value })} 
-                      className="rounded-lg"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Interests</Label>
-                    <Input 
-                      value={edited.interests ?? ''} 
-                      onChange={(e) => setEdited({ ...edited, interests: e.target.value })} 
-                      className="rounded-lg"
-                    />
-                  </div>
-                  <Button className="w-full rounded-lg flex items-center gap-2" onClick={handleSave}>
-                    <Save className="h-4 w-4" /> Save Changes
-                  </Button>
-                </div>
-              ) : (
-                <div className="grid gap-6">
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium text-muted-foreground uppercase tracking-wider">My Goals</p>
-                    <p className="text-foreground leading-relaxed">{goals || 'No goals set yet.'}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Interests</p>
-                    <p className="text-foreground leading-relaxed">{interests || 'No interests set yet.'}</p>
-                  </div>
-                </div>
-              )}
             </CardContent>
           </Card>
         </div>

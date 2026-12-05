@@ -147,12 +147,9 @@ async def test_chat_rejects_ended_sessions(client, fake_supabase):
 
 @pytest.mark.asyncio
 async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_supabase):
-    """The tutor sees the session language + the user_languages overlay, not the raw profile."""
+    """The tutor sees the session's language pinned into the profile deps."""
     fake_supabase.results[("sessions", "select")] = [active_session_response(language="fr")]
-    fake_supabase.results[("profiles", "select")] = [
-        {"id": "user-1", "level": "A2", "goals": "global"}
-    ]
-    fake_supabase.results[("user_languages", "select")] = [{"level": "B1", "goals": "fr goals"}]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
     captured: dict[str, Any] = {}
 
     class CapturingTutor(FakeTutorAgent):
@@ -169,7 +166,6 @@ async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_
     assert response.status_code == 200
     deps = captured["deps"]
     assert deps["user_profile"]["target_language"] == "fr"  # pinned to the session language
-    assert deps["user_profile"]["level"] == "B1"  # overlaid from user_languages
 
 
 @pytest.mark.asyncio
@@ -234,7 +230,7 @@ async def test_chat_includes_due_cards_in_deps(client, monkeypatch, fake_supabas
 async def test_chat_streams_json_frames(client, monkeypatch, fake_supabase):
     """Every SSE frame is a single-line JSON object; deltas keep their newlines."""
     fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "level": "A2"}]
+    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
     # Due-card lookups are empty (no due cards seeded).
     fake_supabase.results[("cards", "select")] = []
     chunks = ["¡Hola! ", "¿Cómo\nestás?\n", "Bien."]

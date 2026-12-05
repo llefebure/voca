@@ -9,10 +9,9 @@ import { DEFAULT_LANGUAGE } from '@/lib/languages'
  * sidebar toggle and every page (mounted in the root layout).
  *
  * `profiles.target_language` is the *target language pointer*: the language being
- * practiced right now. Per-language learner details (level/goals/interests) live in
- * the `user_languages` table, one row per language the user has onboarded — rows
- * for directly-picked languages are created lazily by Profile edits or the
- * post-session analysis.
+ * practiced right now. Per-language practice stamps live in the `user_languages`
+ * table, one row per language the user has practiced — rows for directly-picked
+ * languages are created lazily when a session starts.
  *
  * If no user is signed in, the context stays empty; the pages themselves redirect
  * to /auth as they do today.
@@ -20,9 +19,6 @@ import { DEFAULT_LANGUAGE } from '@/lib/languages'
 
 export type PracticedLanguage = {
   language: string
-  level: string | null
-  goals: string | null
-  interests: string | null
   last_practiced_at: string | null
 }
 
@@ -37,7 +33,7 @@ export type LanguageContextValue = {
   loading: boolean
   /** Switch the target language; persists to profiles.target_language. */
   toggleLanguage: (code: string) => Promise<void>
-  /** Refetch after external changes (e.g. onboarding finished for a new user). */
+  /** Refetch after external changes. */
   refresh: () => Promise<void>
 }
 
@@ -119,9 +115,6 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
           ...rows.filter((row) => row.language !== code),
           { ...(rows.find((row) => row.language === code) ?? {
               language: code,
-              level: null,
-              goals: null,
-              interests: null,
               last_practiced_at: null,
             }) },
         ]),

@@ -80,18 +80,8 @@ def tutor_system_prompt(ctx: RunContext[TutorDeps]) -> str:
     deps = ctx.deps
     profile = deps.get("user_profile", {})
     language = language_name(profile.get("target_language"))
-    goals = profile.get("goals", f"learn {language}")
-    level = profile.get("level", "Intermediate (B1)")
-    interests = profile.get("interests", "general topics")
 
-    parts = [
-        load("tutor", "tutor.md"),
-        "LEARNER PROFILE:\n"
-        f"Target language: {language}\n"
-        f"Level: {level}\n"
-        f"Goals: {goals}\n"
-        f"Interests: {interests}",
-    ]
+    parts = [load("tutor", "tutor.md"), f"LEARNER PROFILE:\nTarget language: {language}"]
     current_panel = deps.get("current_panel")
     if current_panel:
         markdown = current_panel.get("markdown") or ""

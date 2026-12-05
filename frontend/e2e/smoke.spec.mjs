@@ -15,7 +15,6 @@ import { expect, test } from '@playwright/test'
 const ROUTES = [
   ['/', 'Conversation Tutor'],
   ['/auth', 'Welcome Back'],
-  ['/onboarding', 'Welcome to Voca'],
   ['/history', 'Session History'],
   ['/progress', 'Progress'],
   ['/library', 'Card Library'],

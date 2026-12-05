@@ -28,7 +28,6 @@ ANALYST_RESULT = {
     "new_cards": [],
     "reviewed_cards": [],
     "recap": {"positives": [], "key_corrections": [], "next_time_preview": "next time"},
-    "profile_updates": {},
 }
 
 
@@ -56,7 +55,7 @@ def tutor_deps(**overrides) -> dict:
     base: dict = {
         "user_id": "user-1",
         "session_id": "session-1",
-        "user_profile": {"target_language": "es", "goals": "travel", "level": "A2"},
+        "user_profile": {"target_language": "es"},
         "due_cards": [],
         "events": asyncio.Queue(),
         "record_event": None,

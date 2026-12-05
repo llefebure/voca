@@ -13,7 +13,7 @@ import { LanguageProvider } from '@/components/language-context'
  */
 const seed = vi.hoisted(() => ({
   tables: {
-    profiles: { maybeSingle: { id: 'test-user', target_language: 'es', onboarded_at: '2026-03-01T10:00:00Z' } },
+    profiles: { maybeSingle: { id: 'test-user', target_language: 'es' } },
     user_languages: { select: [{ language: 'es', last_practiced_at: '2026-03-01T10:00:00Z' }] },
     sessions: {
       select: [
@@ -182,7 +182,6 @@ vi.mock('@ai-sdk/react', () => ({
 
 import ChatPage from '@/app/page'
 import AuthPage from '@/app/auth/page'
-import OnboardingPage from '@/app/onboarding/page'
 import HistoryPage from '@/app/history/page'
 import TranscriptPage from '@/app/history/[sessionId]/page'
 import RecapPage from '@/app/recap/[sessionId]/page'
@@ -239,12 +238,6 @@ describe('page smoke renders (signed in)', () => {
     const view = await renderPage(<AuthPage />, { withProvider: false })
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeVisible()
     expect(screen.getByLabelText('Email')).toBeVisible()
-    view.unmount()
-  })
-
-  it('onboarding page (/onboarding)', async () => {
-    const view = await renderPage(<OnboardingPage />, { withProvider: false })
-    expect(view.container.firstElementChild).not.toBeNull()
     view.unmount()
   })
 

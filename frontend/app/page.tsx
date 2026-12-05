@@ -103,7 +103,7 @@ function ChatPageContent() {
   const searchParams = useSearchParams()
   const continueSessionId = searchParams.get('session')
 
-  // Auth check (the onboarding stamp gates the chat; the language lives in context).
+  // Auth check (the language lives in context).
   React.useEffect(() => {
     const checkUser = async () => {
       const {
@@ -111,18 +111,6 @@ function ChatPageContent() {
       } = await supabase.auth.getUser()
       if (!user) {
         router.push('/auth')
-        return
-      }
-      // The profiles row always exists (on_auth_user_created trigger); the chat
-      // opens only once onboarding has stamped `onboarded_at` (non-null).
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('onboarded_at')
-        .eq('id', user.id)
-        .maybeSingle()
-      if (!profile?.onboarded_at) {
-        router.push('/onboarding')
-        return
       }
     }
     checkUser()

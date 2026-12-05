@@ -51,9 +51,6 @@ def tutor_deps(**overrides) -> TutorDeps:
         "session_id": "session-1",
         "user_profile": {
             "target_language": "es",
-            "goals": "travel to Spain",
-            "level": "A2",
-            "interests": "architecture",
         },
         "due_cards": [],
         "events": asyncio.Queue(),
@@ -91,17 +88,16 @@ def test_every_prompt_file_resolves_non_empty():
 def test_tutor_prompt_includes_profile_and_conversational_rules():
     prompt = tutor_system_prompt(_StubRunContext(tutor_deps()))
     assert "LEARNER PROFILE" in prompt
-    assert "Spanish" in prompt and "travel to Spain" in prompt and "A2" in prompt
+    assert "Spanish" in prompt
     assert "casual conversation" in prompt
     assert "NEVER attach example phrases" in prompt
     assert "show_panel" in prompt and "hide_panel" in prompt
     assert "SIDE PANEL" in prompt and "OUT of your chat turns" in prompt
 
 
-def test_tutor_prompt_defaults_without_profile():
+def test_tutor_prompt_without_profile_names_no_language():
     prompt = tutor_system_prompt(_StubRunContext(tutor_deps(user_profile={})))
     assert "LEARNER PROFILE" in prompt
-    assert "learn Spanish" in prompt and "Intermediate (B1)" in prompt
 
 
 def test_tutor_prompt_weaves_due_cards_into_small_talk():

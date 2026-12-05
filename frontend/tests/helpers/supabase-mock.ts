@@ -1,5 +1,4 @@
 import { vi } from 'vitest'
-import type { PracticedLanguage } from '@/components/language-context'
 
 /**
  * Mock of `@/lib/supabase`'s client, covering the query surface Voca's pages
@@ -212,17 +211,4 @@ export function createSupabaseMock(options: SupabaseMockOptions = {}): SupabaseM
       signOut: vi.fn(async () => ({ error: null })),
     },
   }
-}
-
-/** Practiced-language rows in the shape user_languages stores. */
-export function practicedLanguages(
-  rows: Array<Partial<PracticedLanguage> & { language: string }>,
-): PracticedLanguage[] {
-  return rows.map((row) => ({
-    level: null,
-    goals: null,
-    interests: null,
-    last_practiced_at: null,
-    ...row,
-  }))
 }

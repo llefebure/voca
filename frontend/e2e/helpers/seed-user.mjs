@@ -66,12 +66,11 @@ export async function ensureUser() {
   })
   if (!updated.ok) throw new Error(`Could not re-assert the seeded user's password: ${updated.status} ${await updated.text()}`)
 
-  // profiles row (target-language pointer + onboarding stamp; NULL onboarded_at
-  // would bounce every route to /onboarding) — upsert so re-seeds are harmless.
+  // profiles row (target-language pointer) — upsert so re-seeds are harmless.
   const profile = await fetch(`${url}/rest/v1/profiles`, {
     method: 'POST',
     headers: { ...serviceHeaders, Prefer: 'resolution=merge-duplicates' },
-    body: JSON.stringify({ id: userId, target_language: 'es', onboarded_at: new Date().toISOString() }),
+    body: JSON.stringify({ id: userId, target_language: 'es' }),
   })
   if (!profile.ok) throw new Error(`Could not upsert the E2E profile: ${profile.status} ${await profile.text()}`)
 

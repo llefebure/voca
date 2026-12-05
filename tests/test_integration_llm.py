@@ -20,9 +20,6 @@ def tutor_deps(**overrides) -> TutorDeps:
         "session_id": "session-1",
         "user_profile": {
             "target_language": "es",
-            "goals": "travel to Spain",
-            "level": "A2",
-            "interests": "architecture",
         },
         "due_cards": [],
         "events": asyncio.Queue(),
