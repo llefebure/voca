@@ -6,7 +6,8 @@ import { DEFAULT_LANGUAGE, ttsFor } from '@/lib/languages'
  * talks to Ollama directly (avoids CORS and keeps URLs server-side).
  *
  * POST { text, lang? } -> audio/wav (24 kHz PCM; model/voice resolved per
- * target language in lib/languages.ts — currently Spanish only).
+ * target language in lib/languages.ts — one multilingual phonon model today,
+ * with a per-language voice).
  */
 export async function POST(request: Request) {
   const { text, lang } = (await request.json()) as { text?: string; lang?: string }

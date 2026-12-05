@@ -14,24 +14,35 @@ import {
 const MIGRATIONS_DIR = path.resolve(__dirname, '../../supabase/migrations')
 const DOMAIN_LINE =
   /CREATE\s+DOMAIN\s+public\.language_code\s+AS\s+TEXT\s+CHECK\s*\(\s*VALUE\s+IN\s*\(([^)]*)\)\)/i
+const DOMAIN_CHECK_LINE =
+  /\blanguage_code\b.*CHECK\s*\(\s*VALUE\s+IN\s*\(([^)]*)\)\)/i
+
+function parseCheckValues(capture: string): string[] {
+  return capture.split(',').map((code) => code.trim().replace(/^['"]|['"]$/g, ''))
+}
 
 describe('languages', () => {
-  it('exposes Spanish as the only supported language today', () => {
-    expect(SUPPORTED_LANGUAGES).toEqual([{ code: 'es', name: 'Spanish' }])
+  it('exposes the supported languages in picker order (Spanish first)', () => {
+    expect(SUPPORTED_LANGUAGES).toEqual([
+      { code: 'es', name: 'Spanish' },
+      { code: 'fr', name: 'French' },
+    ])
     expect(DEFAULT_LANGUAGE).toBe('es')
   })
 
-  it('languageName falls back to Spanish for unknown/missing codes', () => {
+  it('languageName falls back to the default language for unknown/missing codes', () => {
     expect(languageName('es')).toBe('Spanish')
-    expect(languageName('fr')).toBe('Spanish')
+    expect(languageName('fr')).toBe('French')
+    expect(languageName('de')).toBe('Spanish')
     expect(languageName(null)).toBe('Spanish')
     expect(languageName(undefined)).toBe('Spanish')
   })
 
-  it('ttsFor returns the Spanish speech model/voice for any code', () => {
-    expect(ttsFor('es')).toEqual({ model: 'phonon:40m-es', voice: 'Alicia' })
+  it('ttsFor returns the per-language speech model/voice', () => {
+    expect(ttsFor('es')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
+    expect(ttsFor('fr')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Coralie' })
     // Unknown languages still resolve to a (sensible default) config.
-    expect(ttsFor('fr').model).toBe('phonon:40m-es')
+    expect(ttsFor('de')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
   })
 
   it('mirrors the language_code domain defined in the migrations', () => {
@@ -39,13 +50,17 @@ describe('languages', () => {
     for (const file of readdirSync(MIGRATIONS_DIR).sort()) {
       lines.push(...readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8').split('\n'))
     }
-    const domainLines = lines
-      .map((line) => DOMAIN_LINE.exec(line))
+    // The canonical list evolves across migrations: the baseline's CREATE
+    // DOMAIN line, superseded by later ALTER DOMAIN ... ADD CHECK migrations
+    // (one per added language, each re-listing the full set) — the most recent
+    // definition, in migration order, wins.
+    const checkMatches = lines
+      .map((line) => DOMAIN_CHECK_LINE.exec(line))
       .filter((m): m is RegExpExecArray => m !== null)
-    expect(domainLines, 'domain line missing from the migrations').toHaveLength(1)
-    const domainCodes = domainLines[0][1]
-      .split(',')
-      .map((code) => code.trim().replace(/^['"]|['"]$/g, ''))
-    expect(SUPPORTED_LANGUAGES.map((lang) => lang.code)).toEqual([...domainCodes].sort())
+    expect(checkMatches, 'language_code CHECK list missing from the migrations').not.toHaveLength(0)
+    const createMatches = checkMatches.filter((m) => DOMAIN_LINE.exec(m.input))
+    expect(createMatches, 'the language_code domain must be defined exactly once').toHaveLength(1)
+    const domainCodes = parseCheckValues(checkMatches[checkMatches.length - 1][1]).sort()
+    expect(SUPPORTED_LANGUAGES.map((lang) => lang.code)).toEqual(domainCodes)
   })
 })

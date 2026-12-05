@@ -14,6 +14,7 @@ DEFAULT_LANGUAGE = "es"
 # Language code -> display name, in picker order.
 SUPPORTED_LANGUAGES: dict[str, str] = {
     "es": "Spanish",
+    "fr": "French",
 }
 
 
