@@ -48,7 +48,7 @@ async def apply_fsrs_review(
 ) -> None:
     """Record one card review: update FSRS state and append a `card_reviews` row.
 
-    Non-atomic by design (see the package docstring in `voca.db.__init__`):
+    Non-atomic by design (see `src/voca/db/AGENTS.md`):
     select → update → insert, each autocommitted; a crash between the card
     update and the log insert leaves the schedule advanced with no log row.
     """

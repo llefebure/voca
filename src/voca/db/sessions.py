@@ -54,7 +54,7 @@ async def mark_session_completed(session_id: str, when: str) -> None:
     """Close the session: `status=completed` stamped with the end time.
 
     The point of no return for /sessions/end — once flipped, the endpoint's
-    active-session guard refuses a re-run (see the db package docstring).
+    active-session guard refuses a re-run (see the db package's AGENTS.md).
     """
     await run_db(
         _session_query().update({"status": "completed", "end_time": when}).eq("id", session_id)

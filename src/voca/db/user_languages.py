@@ -47,7 +47,7 @@ async def complete_onboarding(user_id: str, session_id: str, language: str) -> N
     (see plans/per-language-onboarding.md).
 
     Writes (profiles → user_languages → sessions) autocommit one by one; the
-    ordering and failure modes are the documented contract in `voca.db.__init__`.
+    ordering and failure modes are the documented contract in `src/voca/db/AGENTS.md`.
     """
     now = datetime.now(UTC).isoformat()
     await run_db(

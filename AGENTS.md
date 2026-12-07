@@ -35,7 +35,7 @@ src/voca/
                      # point, lazy from settings), async_.py (run_db, the one run-off-loop
                      # spelling), and per-table query modules (profiles/sessions/transcripts/
                      # cards/user_languages); multi-step writes are autocommit by decision,
-                     # ordering documented in the package docstring
+                     # ordering documented in the db package's AGENTS.md
   services/          # llm.py (one model lane), panel_content.py (markdown + escape decode),
                      # languages.py, srs.py
 frontend/
@@ -56,6 +56,7 @@ frontend/tests/      # Vitest + RTL suite (offline: supabase + backend fetch moc
 ## Conventions
 
 - Backend imports are package-absolute (`from voca.services.srs import …`); serve with `uv run task backend` (the Taskfile's `dotenv:` entries provide the backend env from `src/voca/.env` — Python never loads dotenv itself, so a bare `uv run uvicorn voca.main:app` needs those vars exported first).
+- **Module docs go in a nested `AGENTS.md`** — a module whose layout, policy, or non-obvious behavior would otherwise need a prose tour for a coding agent gets its own `AGENTS.md` sitting next to the code (first instance: `src/voca/db/AGENTS.md` — module map, async discipline, and the multi-step-write contract). They are optional per module — plain directories stay plain — but when you add or meaningfully grow a package with such content, put it in an `AGENTS.md` there instead of packing `__init__.py` docstrings (keep those to a one-line pointer), and keep the two in sync when the documented behavior changes.
 - `/chat` is SSE: each event is a single-line JSON `{type: "delta"|"error"|"done", …}` on `data:`.
 - Frontend talks to the backend through `lib/api.ts` constants (language names + TTS config in `lib/languages.ts`); auth = Supabase JWT in `Authorization: Bearer`.
 - After backend or frontend changes: run `uv run task test`, `uv run ruff check .`, and `uv run task check:frontend` — **fix breakage before claiming done**. Frontend pages have jsdom smoke tests precisely because typecheck/eslint miss runtime UI breakage (provider misuse, hydration/undefined-data crashes); when adding a page or component, extend `frontend/tests/` (see `tests/helpers/supabase-mock.ts` for the canned-data pattern).

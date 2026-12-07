@@ -596,7 +596,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     """Mark the session completed and run the post-session analyst.
 
     Write ordering and failure modes are the documented autocommit contract
-    in `voca.db.__init__`: the analyst runs before the status flip; after it,
+    in `src/voca/db/AGENTS.md`: the analyst runs before the status flip; after it,
     this endpoint 409s instead of re-running anything.
     """
     session = await get_owned_session(request.session_id, user.id)
