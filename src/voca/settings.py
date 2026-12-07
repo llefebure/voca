@@ -10,9 +10,9 @@ The app's single `load_dotenv` resolves `src/voca/.env` robustly: that file
 (generated per worktree by `scripts/worktree_env.py`) sits beside this module,
 so the path is anchored to the package location instead of the CWD. Real
 environment variables still win — python-dotenv never overrides already-set
-vars, so Taskfile dotenv exports keep precedence. Defaults come from
-`voca.defaults`, the same constants `scripts/worktree_env.py` writes into the
-env file, so code and generator cannot drift apart.
+vars, so Taskfile dotenv exports keep precedence. Defaults live below
+(`ENV_DEFAULTS`), the same constants `scripts/worktree_env.py` writes into
+the env file, so code and generator cannot drift apart.
 """
 
 from functools import lru_cache
@@ -22,11 +22,24 @@ from dotenv import load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from voca.defaults import ENV_DEFAULTS
-
 # The backend env file lives beside the package source (`src/voca/.env`).
 _ENV_FILE = Path(__file__).resolve().parent / ".env"
 load_dotenv(_ENV_FILE)
+
+
+ENV_DEFAULTS: dict[str, str] = {
+    "LLM_BASE_URL": "http://localhost:11434/v1",
+    "LLM_MODEL": "gemma4:31b-cloud",
+    "LOGFIRE_SERVICE_NAME": "voca-backend",
+    "VOCA_FRONTEND_URLS": "http://localhost:3000,http://127.0.0.1:3000",
+}
+"""Optional env vars by name, each paired with its default value.
+
+Single source shared with `scripts/worktree_env.py`, which writes these
+defaults into `src/voca/.env` when the lines are absent (`VOCA_LLM_LOG` has
+no entry: its default is plain "off", typed bool). A pytest drift guard
+(tests/test_settings.py) fails if either side re-hard-codes a value.
+"""
 
 
 class Settings(BaseSettings):

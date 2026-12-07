@@ -2,7 +2,8 @@
 
 `voca.settings.Settings` must keep every historical env-var name working
 (conftest pre-seeds the two required names before any import), resolve its
-defaults from `voca.defaults`, construct exactly one instance per process;
+optional defaults from its `ENV_DEFAULTS`, construct exactly one instance
+per process.
 `scripts/worktree_env.py` shares those defaults when it generates
 `src/voca/.env`. The drift guard below fails if either side re-hard-codes a
 value instead of deriving it.
@@ -113,7 +114,7 @@ def test_llm_env_aliases(monkeypatch):
 
 
 def test_worktree_env_script_defaults_match_settings(bare_settings):
-    """scripts/worktree_env.py and Settings share their defaults (`voca.defaults`)."""
+    """scripts/worktree_env.py and Settings share their defaults (`ENV_DEFAULTS`)."""
     assert worktree_env.LLM_ENV_DEFAULTS == {
         "LLM_BASE_URL": bare_settings.llm_base_url,
         "LLM_MODEL": bare_settings.llm_model,

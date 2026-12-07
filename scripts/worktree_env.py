@@ -14,8 +14,9 @@ Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present
 in ``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
 (they are worktree-independent user overrides, usually copied from the
 main checkout once). Default values written when those lines are absent
-come from ``voca.defaults`` — the single source shared with ``voca.settings``,
-so the generated env file and the app's defaults cannot drift apart.
+come from ``voca.settings``'s ``ENV_DEFAULTS`` — the single source shared
+by the app's settings model, so the generated env file and the app's
+defaults cannot drift apart.
 
 Usage (all paths relative to the repo root whose env files are written):
 
@@ -36,7 +37,7 @@ import sys
 import zlib
 from pathlib import Path
 
-from voca.defaults import ENV_DEFAULTS
+from voca.settings import ENV_DEFAULTS
 
 DEFAULT_FRONTEND_PORT = 3000
 DEFAULT_BACKEND_PORT = 8000
