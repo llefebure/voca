@@ -70,12 +70,7 @@ async def get_owned_session(session_id: str, user_id: str) -> dict[str, Any]:
     """A session row the user owns, raising 404 otherwise."""
     try:
         res = await run_db(
-            get_client()
-            .table("sessions")
-            .select("*")
-            .eq("id", session_id)
-            .eq("user_id", user_id)
-            .single()
+            _session_query().select("*").eq("id", session_id).eq("user_id", user_id).single()
         )
     except APIError:
         raise HTTPException(status_code=404, detail="Session not found") from None
