@@ -12,6 +12,9 @@ from voca.agents.post_session_agent import (
     PostSessionResult,
     SessionRecap,
 )
+from voca.db.cards import fetch_due_cards
+from voca.db.profiles import fetch_effective_profile
+from voca.services.languages import DEFAULT_LANGUAGE
 from voca.services.srs import new_card_state
 
 AUTH = {"Authorization": "Bearer valid-token"}
@@ -642,7 +645,8 @@ def test_rating_map_is_used_for_graded_outcomes():
 # --- Effective profile + language-scoped due cards -------------------------------
 
 
-def test_effective_profile_pins_the_requested_language(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_pins_the_requested_language(fake_supabase):
     """target_language is pinned to the requested language; no learner-field reads.
 
     Learner details (interests, level, aims) are inferred from conversation via
@@ -650,38 +654,41 @@ def test_effective_profile_pins_the_requested_language(fake_supabase):
     """
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = voca_main.fetch_effective_profile("user-1", "fr")
+    effective = await fetch_effective_profile("user-1", "fr")
 
     assert effective["target_language"] == "fr"  # pinned to the requested language
 
 
-def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
     """No session language: the profile's pointer decides."""
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = voca_main.fetch_effective_profile("user-1", None)
+    effective = await fetch_effective_profile("user-1", None)
 
     assert effective["target_language"] == "es"
 
 
-def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
     """A missing profile row (trigger failure) still yields a usable language."""
     fake_supabase.results[("profiles", "select")] = []
 
-    effective = voca_main.fetch_effective_profile("user-1", None)
+    effective = await fetch_effective_profile("user-1", None)
 
-    assert effective["target_language"] == voca_main.DEFAULT_LANGUAGE
+    assert effective["target_language"] == DEFAULT_LANGUAGE
 
 
-def test_fetch_due_cards_scopes_by_language(fake_supabase):
-    voca_main.fetch_due_cards("user-1", "fr")
+@pytest.mark.asyncio
+async def test_fetch_due_cards_scopes_by_language(fake_supabase):
+    await fetch_due_cards("user-1", "fr")
     assert fake_supabase.select_filters_rows("cards")[-1] == {
         "user_id": "user-1",
         "language": "fr",
     }
 
     # Without a language, no filter is applied (callsite decides the scope).
-    voca_main.fetch_due_cards("user-1")
+    await fetch_due_cards("user-1")
     assert fake_supabase.select_filters_rows("cards")[-1] == {"user_id": "user-1"}
 
 
@@ -808,9 +815,7 @@ async def test_onboarding_start_accepts_a_bodyless_rejoin(client, fake_supabase)
 async def test_onboarding_start_rejects_an_already_onboarded_language(client, fake_supabase):
     """One guided conversation per language: the picker never offers an
     onboarded language, and the endpoint 409s if asked anyway."""
-    fake_supabase.results[("user_languages", "select")] = [
-        {"onboarded_at": "2026-03-01T10:00:00Z"}
-    ]
+    fake_supabase.results[("user_languages", "select")] = [{"onboarded_at": "2026-03-01T10:00:00Z"}]
     response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
     assert response.status_code == 409
     assert fake_supabase.inserted_rows("sessions") == []
