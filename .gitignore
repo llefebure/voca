@@ -107,3 +107,4 @@ playwright-report/
 # Supabase CLI scratch (temp files, saved snippets)
 supabase/.temp/
 supabase/snippets/
+.neon

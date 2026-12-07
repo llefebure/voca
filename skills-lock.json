@@ -1,50 +1,99 @@
 {
-  "version": 2,
   "skills": {
     "building-pydantic-ai-agents": {
-      "source": "pydantic/skills",
       "commit": "98f591c0886eb11df0bdd57804419e11439efc93",
-      "sourceType": "github",
+      "computedHash": "433337a7d3227af428621c007a01bceca0caf621ab1a770adc39754ad6cba06e",
       "skillPath": "skills/building-pydantic-ai-agents/SKILL.md",
-      "computedHash": "433337a7d3227af428621c007a01bceca0caf621ab1a770adc39754ad6cba06e"
+      "source": "pydantic/skills",
+      "sourceType": "github"
     },
     "create-pr": {
+      "computedHash": "e4de43a973e1cca55aa3ff9421845b84e019cbbfbe3e126709c98404353ef8fb",
       "source": "./.agents/skills/create-pr",
-      "sourceType": "local",
-      "computedHash": "e4de43a973e1cca55aa3ff9421845b84e019cbbfbe3e126709c98404353ef8fb"
+      "sourceType": "local"
     },
     "migrate-radix-to-base": {
-      "source": "shadcn/ui",
-      "sourceType": "github",
+      "computedHash": "7644de21e9aa533904def58c30f809ae6574c3cabc6396ab8b03dee751e8ffbe",
       "skillPath": "skills/migrate-radix-to-base/SKILL.md",
-      "computedHash": "7644de21e9aa533904def58c30f809ae6574c3cabc6396ab8b03dee751e8ffbe"
+      "source": "shadcn/ui",
+      "sourceType": "github"
+    },
+    "neon": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "01d98c7c4351991f0ee9c2893d5b3a6dd08d6bf13631c04c21e16a31ff64f9d5",
+      "skillPath": "skills/neon/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-ai-gateway": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "5124cb9f0ca1417f1b185504f854360570ce2e75ad38a29615a06e66884d6dd1",
+      "skillPath": "skills/neon-ai-gateway/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-auth": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "81c1fdecc6bca04edc77d85379ceb21f9da5b6315217d19d83cab2fb2f068adf",
+      "skillPath": "skills/neon-auth/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-functions": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "c3fb6fe603d36c1e82cbfddb65dc66542110e053c8b9f8c4fc348688f5388f03",
+      "skillPath": "skills/neon-functions/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-object-storage": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "257069dffd0080b5265b9d3d2162d3e45d6581bd26d25449d8de05bb7a2ac687",
+      "skillPath": "skills/neon-object-storage/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-postgres": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "57d2b7c8f0523bc7e377ade5ab93a3d2ecb9515373df3c94b3b67f9a4ecb5a2e",
+      "skillPath": "skills/neon-postgres/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-realtime": {
+      "commit": "13b4b84e425757c261eff578f414f3479c8505df",
+      "computedHash": "7c055573fbfa784959800d81485819e51dd11f20e788a0258b84a6ab39d3cd0f",
+      "skillPath": "skills/neon-realtime/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
     },
     "pydantic-ai-harness": {
-      "source": "pydantic/skills",
       "commit": "98f591c0886eb11df0bdd57804419e11439efc93",
-      "sourceType": "github",
+      "computedHash": "24a3fe2c4d061dfb3d4211f506df542c8ce607a66f02e0f8d09e21c64f610bb0",
       "skillPath": "skills/pydantic-ai-harness/SKILL.md",
-      "computedHash": "24a3fe2c4d061dfb3d4211f506df542c8ce607a66f02e0f8d09e21c64f610bb0"
+      "source": "pydantic/skills",
+      "sourceType": "github"
     },
     "shadcn": {
-      "source": "shadcn/ui",
-      "sourceType": "github",
+      "computedHash": "388962d16c7a4f13aaeee0d8f128e50a87df8553d42ef7988c39c0e1c74a40e8",
       "skillPath": "skills/shadcn/SKILL.md",
-      "computedHash": "388962d16c7a4f13aaeee0d8f128e50a87df8553d42ef7988c39c0e1c74a40e8"
+      "source": "shadcn/ui",
+      "sourceType": "github"
     },
     "supabase": {
-      "source": "supabase/agent-skills",
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
-      "sourceType": "github",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
       "skillPath": "skills/supabase/SKILL.md",
-      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "supabase-postgres-best-practices": {
-      "source": "supabase/agent-skills",
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
-      "sourceType": "github",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
-      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
