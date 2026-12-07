@@ -12,6 +12,9 @@ from voca.agents.post_session_agent import (
     PostSessionResult,
     SessionRecap,
 )
+from voca.db.cards import fetch_due_cards
+from voca.db.profiles import fetch_effective_profile
+from voca.services.languages import DEFAULT_LANGUAGE
 from voca.services.srs import new_card_state
 
 AUTH = {"Authorization": "Bearer valid-token"}
@@ -642,7 +645,8 @@ def test_rating_map_is_used_for_graded_outcomes():
 # --- Effective profile + language-scoped due cards -------------------------------
 
 
-def test_effective_profile_pins_the_requested_language(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_pins_the_requested_language(fake_supabase):
     """target_language is pinned to the requested language; no learner-field reads.
 
     Learner details (interests, level, aims) are inferred from conversation via
@@ -650,38 +654,41 @@ def test_effective_profile_pins_the_requested_language(fake_supabase):
     """
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = voca_main.fetch_effective_profile("user-1", "fr")
+    effective = await fetch_effective_profile("user-1", "fr")
 
     assert effective["target_language"] == "fr"  # pinned to the requested language
 
 
-def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_falls_back_to_the_profile_pointer(fake_supabase):
     """No session language: the profile's pointer decides."""
     fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = voca_main.fetch_effective_profile("user-1", None)
+    effective = await fetch_effective_profile("user-1", None)
 
     assert effective["target_language"] == "es"
 
 
-def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
+@pytest.mark.asyncio
+async def test_effective_profile_without_profile_row_uses_the_default(fake_supabase):
     """A missing profile row (trigger failure) still yields a usable language."""
     fake_supabase.results[("profiles", "select")] = []
 
-    effective = voca_main.fetch_effective_profile("user-1", None)
+    effective = await fetch_effective_profile("user-1", None)
 
-    assert effective["target_language"] == voca_main.DEFAULT_LANGUAGE
+    assert effective["target_language"] == DEFAULT_LANGUAGE
 
 
-def test_fetch_due_cards_scopes_by_language(fake_supabase):
-    voca_main.fetch_due_cards("user-1", "fr")
+@pytest.mark.asyncio
+async def test_fetch_due_cards_scopes_by_language(fake_supabase):
+    await fetch_due_cards("user-1", "fr")
     assert fake_supabase.select_filters_rows("cards")[-1] == {
         "user_id": "user-1",
         "language": "fr",
     }
 
     # Without a language, no filter is applied (callsite decides the scope).
-    voca_main.fetch_due_cards("user-1")
+    await fetch_due_cards("user-1")
     assert fake_supabase.select_filters_rows("cards")[-1] == {"user_id": "user-1"}
 
 
@@ -808,9 +815,7 @@ async def test_onboarding_start_accepts_a_bodyless_rejoin(client, fake_supabase)
 async def test_onboarding_start_rejects_an_already_onboarded_language(client, fake_supabase):
     """One guided conversation per language: the picker never offers an
     onboarded language, and the endpoint 409s if asked anyway."""
-    fake_supabase.results[("user_languages", "select")] = [
-        {"onboarded_at": "2026-03-01T10:00:00Z"}
-    ]
+    fake_supabase.results[("user_languages", "select")] = [{"onboarded_at": "2026-03-01T10:00:00Z"}]
     response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
     assert response.status_code == 409
     assert fake_supabase.inserted_rows("sessions") == []
@@ -893,8 +898,12 @@ async def test_end_session_finalizes_onboarding_without_the_analyst(
 # --- Auth resilience: transient auth-service failures never 401 the learner ---
 
 
-def _stub_auth(monkeypatch, behavior):
-    """Replace the auth client's get_user with `behavior(token)`; counts calls."""
+def _stub_auth(monkeypatch, client, behavior):
+    """Replace the auth client's get_user with `behavior(token)`; counts calls.
+
+    `client` is the fixture-injected fake — auth resolves through the
+    `voca.db.client` seam, so stubbing the fake's `.auth` intercepts it.
+    """
     from types import SimpleNamespace
 
     calls = {"n": 0}
@@ -903,7 +912,7 @@ def _stub_auth(monkeypatch, behavior):
         calls["n"] += 1
         return behavior(token)
 
-    monkeypatch.setattr(voca_main.supabase, "auth", SimpleNamespace(get_user=get_user))
+    monkeypatch.setattr(client, "auth", SimpleNamespace(get_user=get_user))
     monkeypatch.setattr(voca_main.time, "sleep", lambda _s: None)
     return calls
 
@@ -916,7 +925,9 @@ async def test_auth_transient_failure_is_503_not_401_after_retries(
     credential problem: it is retried, and exhaustion answers 503 — retryable,
     while 401 would tell the learner their token is bad."""
     calls = _stub_auth(
-        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0))
+        monkeypatch,
+        fake_supabase,
+        lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0)),
     )
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 503
@@ -937,7 +948,7 @@ async def test_auth_recovers_from_a_blip_mid_retries(client, fake_supabase, monk
             raise AuthRetryableError("timed out", 0)
         return SimpleNamespace(user=SimpleNamespace(id="user-1"))
 
-    calls = _stub_auth(monkeypatch, behavior)
+    calls = _stub_auth(monkeypatch, fake_supabase, behavior)
 
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 200
@@ -949,7 +960,9 @@ async def test_auth_rejection_401s_immediately_without_retries(client, fake_supa
     """A definitive rejection (invalid/expired token) stays a fast 401 — no
     retry budget wasted on a genuinely bad token."""
     calls = _stub_auth(
-        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None))
+        monkeypatch,
+        fake_supabase,
+        lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None)),
     )
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 401
