@@ -7,18 +7,19 @@ stay at their defaults; any "too slow" concern is raised from real use and
 handled then, not pre-tuned here.
 """
 
-import os
-
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
-LLM_MODEL_NAME = os.getenv("LLM_MODEL", "gemma4:31b-cloud")
-LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+from voca.settings import get_settings
+
+_settings = get_settings()
+LLM_MODEL_NAME = _settings.llm_model
+LLM_BASE_URL = _settings.llm_base_url
 
 
 def _build_provider() -> OllamaProvider:
     kwargs: dict = {"base_url": LLM_BASE_URL}
-    if os.getenv("VOCA_LLM_LOG") == "1":
+    if get_settings().llm_log_requests:
         # Optional verbose request logging for debugging (also silences nothing
         # otherwise; the default client has no hooks).
         import httpx

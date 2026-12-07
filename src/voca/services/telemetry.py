@@ -13,7 +13,8 @@ request bodies/headers are NOT captured (httpx is instrumented without
 `capture_all`). The console exporter is off — the Logfire UI is the view.
 
 The service name comes from `LOGFIRE_SERVICE_NAME` (the Logfire SDK's own env
-var; read via pydantic-settings, see `src/voca/.env`; default "voca-backend").
+var; read centrally via `voca.settings` along with every other backend env
+var, see `src/voca/.env`; default "voca-backend").
 
 Offline safety: logfire disables sending while running under pytest by default
 (`PYTEST_VERSION` guard in the SDK), so the test suite stays hermetic; tests
@@ -23,22 +24,11 @@ that assert on spans use the `capfire` fixture (see tests/test_telemetry.py).
 import logging
 
 import logfire
-from dotenv import load_dotenv
 from fastapi import FastAPI
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
-load_dotenv()
+from voca.settings import get_settings
 
-
-class TelemetrySettings(BaseSettings):
-    """Telemetry knobs; env vars are read with a LOGFIRE_ prefix (LOGFIRE_SERVICE_NAME)."""
-
-    model_config = SettingsConfigDict(env_prefix="LOGFIRE_")
-
-    service_name: str = "voca-backend"
-
-
-SERVICE_NAME = TelemetrySettings().service_name
+SERVICE_NAME = get_settings().logfire_service_name
 
 _configured = False
 

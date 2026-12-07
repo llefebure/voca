@@ -15,12 +15,12 @@ keep working — offline tests and no-DB dev runs need no Postgres.
 """
 
 import logging
-import os
 
 from pydantic_ai.capabilities import PrepareTools
 from pydantic_ai_harness.memory import InMemoryMemoryStore, MemoryStore, PostgresMemoryStore
 
 from voca.services.languages import DEFAULT_LANGUAGE
+from voca.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 # migration by tests/test_memory.py (drift guard).
 MEMORY_TABLE = "agent_memory"
 
-# How the tutor/analyst capabilities resolve the SQL connection: env var read
-# once at startup (worktree_env.py writes it from the stack's DB_URL).
+# The tutor/analyst capabilities resolve the SQL connection from this var, read
+# once at lifespan startup via voca.settings (worktree_env.py writes it from the
+# stack's DB_URL). The name stays constant for the degraded-mode warning and tests.
 SUPABASE_DB_URL_ENV = "SUPABASE_DB_URL"
 
 _pool = None  # asyncpg.Pool once the lifespan opened it
@@ -46,7 +47,7 @@ async def startup_tutor_memory() -> None:
     per-process fallback and agents keep working without it.
     """
     global _pool, _store
-    db_url = os.getenv(SUPABASE_DB_URL_ENV)
+    db_url = get_settings().supabase_db_url
     if not db_url:
         logger.warning(
             "%s is not set — agent memory degrades to per-process storage (no "

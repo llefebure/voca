@@ -23,6 +23,7 @@ from voca.agents.post_session_agent import post_session_agent
 from voca.agents.tutor_agent import tutor_agent
 from voca.services import memory as memory_service
 from voca.services.languages import DEFAULT_LANGUAGE
+from voca.settings import get_settings
 
 ANALYST_RESULT = {
     "new_cards": [],
@@ -107,7 +108,12 @@ async def test_startup_without_db_url_warns_and_degrades_to_per_process(caplog):
     with pytest.MonkeyPatch.context() as patcher:
         patcher.delenv(memory_service.SUPABASE_DB_URL_ENV, raising=False)
         os.environ.pop(memory_service.SUPABASE_DB_URL_ENV, None)
+        # The settings module caches a construction: a worktree's real
+        # src/voca/.env may have carried SUPABASE_DB_URL into it at import —
+        # drop the cache so the pop above actually degrades the store.
+        get_settings.cache_clear()
         await memory_service.startup_tutor_memory()
+    get_settings.cache_clear()
     assert memory_service._store is None
     assert memory_service._pool is None
     assert memory_service.SUPABASE_DB_URL_ENV in caplog.text

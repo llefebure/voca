@@ -1,0 +1,123 @@
+"""Settings: the backend's single env-var front door.
+
+`voca.settings.Settings` must keep every historical env-var name working
+(conftest pre-seeds the two required names before any import), resolve its
+defaults from `voca.defaults`, construct exactly one instance per process;
+`scripts/worktree_env.py` shares those defaults when it generates
+`src/voca/.env`. The drift guard below fails if either side re-hard-codes a
+value instead of deriving it.
+"""
+
+import pytest
+from pydantic import ValidationError
+
+from scripts import worktree_env
+from voca.settings import Settings, get_settings
+
+# The optional vars, cleared per test so a fresh Settings() reveals exactly the
+# module defaults — regardless of a developer environment having set any of
+# them (a worktree's src/voca/.env may have been loaded into os.environ).
+OPTIONAL_ENV_VARS = (
+    "SUPABASE_DB_URL",
+    "LLM_MODEL",
+    "LLM_BASE_URL",
+    "VOCA_LLM_LOG",
+    "VOCA_FRONTEND_URLS",
+    "LOGFIRE_SERVICE_NAME",
+)
+
+
+@pytest.fixture
+def bare_settings(monkeypatch):
+    """A Settings built with every optional env var absent — pure defaults."""
+    for name in OPTIONAL_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    return Settings()
+
+
+# --- construction/cache contract ------------------------------------------------------
+
+
+def test_get_settings_is_cached():
+    # One instance per process (module-level clients are built from it once).
+    assert get_settings() is get_settings()
+
+
+def test_required_fields_read_the_env_names(bare_settings):
+    # conftest.py pre-seeded the two names before any voca import.
+    assert bare_settings.supabase_url == "https://dummy.supabase.co"
+    assert bare_settings.supabase_service_role_key == "dummy_key"
+
+
+def test_missing_supabase_pair_raises(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+# --- defaults -----------------------------------------------------------------------
+
+
+def test_optional_defaults(bare_settings):
+    assert bare_settings.supabase_db_url is None
+    assert bare_settings.llm_model == "gemma4:31b-cloud"
+    assert bare_settings.llm_base_url == "http://localhost:11434/v1"
+    assert bare_settings.llm_log_requests is False
+    assert bare_settings.logfire_service_name == "voca-backend"
+
+
+def test_frontend_urls_default_is_comma_split(bare_settings):
+    assert bare_settings.frontend_urls == "http://localhost:3000,http://127.0.0.1:3000"
+    assert bare_settings.frontend_url_list == [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+
+# --- env-var aliases (historical names keep working) ---------------------------------
+
+
+def test_frontend_urls_env_alias(monkeypatch):
+    monkeypatch.setenv("VOCA_FRONTEND_URLS", "http://app.test:4000, http://127.0.0.1:4000 ,")
+    settings = Settings()
+    assert settings.frontend_url_list == ["http://app.test:4000", "http://127.0.0.1:4000"]
+
+
+def test_llm_log_env_alias_is_a_real_bool(monkeypatch):
+    monkeypatch.setenv("VOCA_LLM_LOG", "1")
+    assert Settings().llm_log_requests is True
+    monkeypatch.setenv("VOCA_LLM_LOG", "0")
+    assert Settings().llm_log_requests is False
+
+
+def test_logfire_service_name_env_alias(monkeypatch):
+    monkeypatch.setenv("LOGFIRE_SERVICE_NAME", "voca-under-test")
+    assert Settings().logfire_service_name == "voca-under-test"
+
+
+def test_db_url_env_alias(monkeypatch):
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://postgres@127.0.0.1/db")
+    assert Settings().supabase_db_url == "postgresql://postgres@127.0.0.1/db"
+
+
+def test_llm_env_aliases(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "other-model")
+    monkeypatch.setenv("LLM_BASE_URL", "http://other-host/v1")
+    settings = Settings()
+    assert settings.llm_model == "other-model"
+    assert settings.llm_base_url == "http://other-host/v1"
+
+
+# --- script drift guard --------------------------------------------------------------
+
+
+def test_worktree_env_script_defaults_match_settings(bare_settings):
+    """scripts/worktree_env.py and Settings share their defaults (`voca.defaults`)."""
+    assert worktree_env.LLM_ENV_DEFAULTS == {
+        "LLM_BASE_URL": bare_settings.llm_base_url,
+        "LLM_MODEL": bare_settings.llm_model,
+    }
+    assert worktree_env.LOGFIRE_ENV_DEFAULTS == {
+        "LOGFIRE_SERVICE_NAME": bare_settings.logfire_service_name,
+    }

@@ -13,7 +13,9 @@ current project and rewrites the untracked env files from its real values:
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present
 in ``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
 (they are worktree-independent user overrides, usually copied from the
-main checkout once).
+main checkout once). Default values written when those lines are absent
+come from ``voca.defaults`` — the single source shared with ``voca.settings``,
+so the generated env file and the app's defaults cannot drift apart.
 
 Usage (all paths relative to the repo root whose env files are written):
 
@@ -34,6 +36,8 @@ import sys
 import zlib
 from pathlib import Path
 
+from voca.defaults import ENV_DEFAULTS
+
 DEFAULT_FRONTEND_PORT = 3000
 DEFAULT_BACKEND_PORT = 8000
 
@@ -46,12 +50,9 @@ ENV_PATH = Path("src/voca/.env")
 FRONTEND_ENV_PATH = Path("frontend/.env.local")
 PORTS_ENV_PATH = Path(".worktree.env")
 
-LLM_ENV_DEFAULTS: dict[str, str] = {
-    "LLM_BASE_URL": "http://localhost:11434/v1",
-    "LLM_MODEL": "gemma4:31b-cloud",
-}
+LLM_ENV_DEFAULTS: dict[str, str] = {k: v for k, v in ENV_DEFAULTS.items() if k.startswith("LLM_")}
 LOGFIRE_ENV_DEFAULTS: dict[str, str] = {
-    "LOGFIRE_SERVICE_NAME": "voca-backend",
+    k: v for k, v in ENV_DEFAULTS.items() if k.startswith("LOGFIRE_")
 }
 # Keys kept from an existing src/voca/.env across syncs.
 PRESERVE_PREFIXES = ("LLM_", "LOGFIRE_")

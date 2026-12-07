@@ -12,7 +12,7 @@ from pydantic_ai.models.test import TestModel
 
 from voca import main as voca_main
 from voca.agents.tutor_agent import tutor_agent
-from voca.services.telemetry import SERVICE_NAME, TelemetrySettings
+from voca.services.telemetry import SERVICE_NAME
 
 AUTH = {"Authorization": "Bearer valid-token"}
 
@@ -79,18 +79,6 @@ async def test_chat_agent_run_span_carries_conversation_id(
         if span["attributes"].get("gen_ai.conversation.id")
     }
     assert stamped == {"sess-42"}
-
-
-def test_service_name_reads_env(monkeypatch):
-    """TelemetrySettings reads LOGFIRE_SERVICE_NAME (the SDK's own env var)."""
-    monkeypatch.setenv("LOGFIRE_SERVICE_NAME", "other-name")
-    assert TelemetrySettings().service_name == "other-name"
-
-
-def test_service_name_default(monkeypatch):
-    """Without the env var the former hard-coded default applies."""
-    monkeypatch.delenv("LOGFIRE_SERVICE_NAME", raising=False)
-    assert TelemetrySettings().service_name == "voca-backend"
 
 
 @pytest.mark.asyncio
