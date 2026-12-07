@@ -50,7 +50,7 @@ frontend/tests/      # Vitest + RTL suite (offline: supabase + backend fetch moc
 
 ## Conventions
 
-- Backend imports are package-absolute (`from voca.services.srs import …`); serve with `uv run uvicorn voca.main:app`.
+- Backend imports are package-absolute (`from voca.services.srs import …`); serve with `uv run task backend` (the Taskfile's `dotenv:` entries provide the backend env from `src/voca/.env` — Python never loads dotenv itself, so a bare `uv run uvicorn voca.main:app` needs those vars exported first).
 - `/chat` is SSE: each event is a single-line JSON `{type: "delta"|"error"|"done", …}` on `data:`.
 - Frontend talks to the backend through `lib/api.ts` constants (language names + TTS config in `lib/languages.ts`); auth = Supabase JWT in `Authorization: Bearer`.
 - After backend or frontend changes: run `uv run task test`, `uv run ruff check .`, and `uv run task check:frontend` — **fix breakage before claiming done**. Frontend pages have jsdom smoke tests precisely because typecheck/eslint miss runtime UI breakage (provider misuse, hydration/undefined-data crashes); when adding a page or component, extend `frontend/tests/` (see `tests/helpers/supabase-mock.ts` for the canned-data pattern).

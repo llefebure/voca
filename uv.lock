@@ -2250,7 +2250,6 @@ dependencies = [
     { name = "pydantic-ai" },
     { name = "pydantic-ai-harness" },
     { name = "pydantic-settings" },
-    { name = "python-dotenv" },
     { name = "supabase" },
     { name = "uvicorn" },
 ]
@@ -2272,7 +2271,6 @@ requires-dist = [
     { name = "pydantic-ai", specifier = ">=2.66.0" },
     { name = "pydantic-ai-harness", specifier = ">=0.79.0" },
     { name = "pydantic-settings", specifier = ">=2.16" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "supabase", specifier = ">=2.34.1" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]

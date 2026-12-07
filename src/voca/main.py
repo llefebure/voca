@@ -8,14 +8,15 @@ for transient chips, `{"type":"event","kind":...,"data":...}` for structured UI
 events (`panel_shown`/`panel_hidden`), and `{"type":"done"}` (or
 `{"type":"error"}`), so newlines inside payloads cannot corrupt the stream.
 At session end, an analyst applies the FSRS rubric to the transcript and writes
-new cards + recap. Serve this app with `uv run uvicorn voca.main:app` from the
-repository root.
+new cards + recap. Serve via `uv run task backend` (or `dev`): the Taskfile
+provides the backend env (`src/voca/.env`, `.worktree.env`) through its
+`dotenv:` entries; a bare `uv run uvicorn voca.main:app` requires those
+variables exported in the environment already.
 """
 
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,7 +24,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -59,8 +59,7 @@ from voca.services.srs import (
 )
 from voca.services.supabase_client import supabase
 from voca.services.telemetry import configure_telemetry
-
-load_dotenv()
+from voca.settings import get_settings
 
 # The auth-service verification is retried this many times on transient
 # failures (see get_current_user for why the final answer is 503, not 401).
@@ -91,12 +90,10 @@ configure_telemetry(app)
 logger = logging.getLogger("voca.main")
 
 # The Next.js dev/prod frontend is the only browser client we expect.
-_allowed_origins = os.getenv(
-    "VOCA_FRONTEND_URLS", "http://localhost:3000,http://127.0.0.1:3000"
-).split(",")
+_allowed_origins = get_settings().frontend_url_list
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in _allowed_origins],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
