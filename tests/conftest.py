@@ -1,8 +1,8 @@
 """Shared test fixtures.
 
 Tests must run offline and deterministically: the Supabase client is replaced
-with a small fluent fake and LLM-backed agent runs are avoided (TestModel
-overrides or stubbed `run` functions).
+with a small fluent fake (injected at the `voca.db.client` seam) and LLM-backed
+agent runs are avoided (TestModel overrides or stubbed `run` functions).
 """
 
 import os
@@ -13,7 +13,12 @@ from uuid import uuid4
 
 import pytest
 
-# Must be set before `voca.services.supabase_client` is imported anywhere.
+# Seed the two required Settings vars before any voca import: `voca.services.llm`
+# builds its model from `get_settings()` at module import, so Settings must be
+# constructible by then. The db client itself is NOT import-order sensitive —
+# `voca.db.client` constructs lazily on first `get_client()` call, and tests
+# inject a fake over it via the fake_supabase fixture — but a missing pair
+# still fails loudly there (pinned by tests/test_db.py).
 os.environ.setdefault("SUPABASE_URL", "https://dummy.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "dummy-service-role-key")
 
@@ -171,16 +176,12 @@ class FakeSupabase:
 def fake_supabase(monkeypatch):
     """Replace the Supabase client the backend resolves with a fake.
 
-    Patches both spellings while queries migrate out of `voca.main` into the
-    `voca.db` package: `voca.db.client._client` (the lazy client seam the db
-    modules resolve through `get_client()`) and `voca.main.supabase` (main's
-    remaining direct global — auth plus the not-yet-extracted route queries).
-    The latter goes away once db.client is the only construction point.
+    Injected at the `voca.db.client` seam: every `voca.db` module resolves the
+    client through `get_client()` at call time, and auth in `voca.main` does
+    the same, so this one patch point covers every access.
     """
-    from voca import main as voca_main
     from voca.db import client as db_client
 
     client = FakeSupabase()
     monkeypatch.setattr(db_client, "_client", client)
-    monkeypatch.setattr(voca_main, "supabase", client)
     return client

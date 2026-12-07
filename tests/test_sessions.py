@@ -898,8 +898,12 @@ async def test_end_session_finalizes_onboarding_without_the_analyst(
 # --- Auth resilience: transient auth-service failures never 401 the learner ---
 
 
-def _stub_auth(monkeypatch, behavior):
-    """Replace the auth client's get_user with `behavior(token)`; counts calls."""
+def _stub_auth(monkeypatch, client, behavior):
+    """Replace the auth client's get_user with `behavior(token)`; counts calls.
+
+    `client` is the fixture-injected fake — auth resolves through the
+    `voca.db.client` seam, so stubbing the fake's `.auth` intercepts it.
+    """
     from types import SimpleNamespace
 
     calls = {"n": 0}
@@ -908,7 +912,7 @@ def _stub_auth(monkeypatch, behavior):
         calls["n"] += 1
         return behavior(token)
 
-    monkeypatch.setattr(voca_main.supabase, "auth", SimpleNamespace(get_user=get_user))
+    monkeypatch.setattr(client, "auth", SimpleNamespace(get_user=get_user))
     monkeypatch.setattr(voca_main.time, "sleep", lambda _s: None)
     return calls
 
@@ -921,7 +925,9 @@ async def test_auth_transient_failure_is_503_not_401_after_retries(
     credential problem: it is retried, and exhaustion answers 503 — retryable,
     while 401 would tell the learner their token is bad."""
     calls = _stub_auth(
-        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0))
+        monkeypatch,
+        fake_supabase,
+        lambda _t: (_ for _ in ()).throw(AuthRetryableError("timed out", 0)),
     )
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 503
@@ -942,7 +948,7 @@ async def test_auth_recovers_from_a_blip_mid_retries(client, fake_supabase, monk
             raise AuthRetryableError("timed out", 0)
         return SimpleNamespace(user=SimpleNamespace(id="user-1"))
 
-    calls = _stub_auth(monkeypatch, behavior)
+    calls = _stub_auth(monkeypatch, fake_supabase, behavior)
 
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 200
@@ -954,7 +960,9 @@ async def test_auth_rejection_401s_immediately_without_retries(client, fake_supa
     """A definitive rejection (invalid/expired token) stays a fast 401 — no
     retry budget wasted on a genuinely bad token."""
     calls = _stub_auth(
-        monkeypatch, lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None))
+        monkeypatch,
+        fake_supabase,
+        lambda _t: (_ for _ in ()).throw(AuthApiError("Bad JWT", 401, None)),
     )
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 401

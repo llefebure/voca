@@ -48,6 +48,7 @@ from voca.agents.tutor_agent import (
     tutor_agent,
 )
 from voca.db.cards import apply_fsrs_review, fetch_due_cards, fetch_recent_cards, insert_cards
+from voca.db.client import get_client
 from voca.db.profiles import fetch_effective_profile, fetch_profile_by, set_target_language
 from voca.db.sessions import (
     find_open_onboarding_session,
@@ -67,7 +68,6 @@ from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
 from voca.services.srs import VOCA_RATING_MAP, new_card_state
-from voca.services.supabase_client import supabase
 from voca.services.telemetry import configure_telemetry
 from voca.settings import get_settings
 
@@ -130,7 +130,7 @@ def get_current_user(authorization: str | None = Header(None)):
         if attempt:
             time.sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
         try:
-            user = supabase.auth.get_user(token)
+            user = get_client().auth.get_user(token)
         except AuthRetryableError as exc:
             last_retryable = exc
             continue

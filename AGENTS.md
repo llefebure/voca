@@ -31,8 +31,13 @@ src/voca/
   main.py            # FastAPI app: /health, /chat (SSE), /sessions/*, /translate, /ollama/health
   agents/            # pydantic-ai agents: tutor_agent (chat + show_panel/hide_panel tools),
                      # post_session_agent (/sessions/end: FSRS rubric, new cards, recap)
+  db/                # data-access layer: client.py (the single Supabase client construction
+                     # point, lazy from settings), async_.py (run_db, the one run-off-loop
+                     # spelling), and per-table query modules (profiles/sessions/transcripts/
+                     # cards/user_languages); multi-step writes are autocommit by decision,
+                     # ordering documented in the package docstring
   services/          # llm.py (one model lane), panel_content.py (markdown + escape decode),
-                     # languages.py, srs.py, supabase_client.py
+                     # languages.py, srs.py
 frontend/
   app/page.tsx       # chat (the main page): one conversation + canvas (split view while a panel
                      # shows; collapsed panel records in the thread); app/api/chat/route.ts proxies
