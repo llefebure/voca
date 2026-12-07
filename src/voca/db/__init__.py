@@ -1,14 +1,61 @@
-"""Voca's data-access layer: one client, per-table query modules.
+"""Voca's data-access layer: one client, per-table query modules, one async discipline.
 
 Module map:
-- client.py — the single construction point for the Supabase client, fed by
-  `voca.settings.get_settings()`; resolved lazily via `get_client()`.
+- client.py — the single construction point for the Supabase (service-role)
+  client, built lazily from `voca.settings.get_settings()`. Every `voca.db`
+  module — and main.py's auth dependency — resolves it via `get_client()` at
+  call time; tests inject fakes by patching this module's `_client`.
 - async_.py — `run_db()`, the one spelling for executing a blocking PostgREST
-  call off the event loop.
+  call off the event loop. Every function in this package is `async` and ends
+  its query chain with `await run_db(...)`; nothing else threads DB calls.
 - profiles.py / sessions.py / transcripts.py / cards.py / user_languages.py —
-  per-table query functions (added as the helpers migrate out of main.py).
+  per-table query functions. Cross-table flows live beside their primary
+  table (`complete_onboarding` in user_languages.py); route-level
+  orchestration (`end_session`) stays in the route layer and composes these
+  modules.
 
-The transaction policy (multi-step writes are autocommit, non-atomic by
-decision) is documented in detail in this package's own docstring once the
-multi-step flows land here.
+Transaction policy — autocommit, on purpose (owner decision)
+------------------------------------------------------------
+
+There are no transactions and no Postgres RPCs by decision: every PostgREST
+call autocommits, so every multi-step sequence is NON-ATOMIC — a failure
+mid-sequence leaves the earlier steps applied. The flows below order their
+writes so each failure mode is predictable; this is the contract, not an
+accident. No migration or RPC may silence it silently — if a flow here ever
+seems to need atomicity, bring the question back to the owner.
+
+- `complete_onboarding` (user_languages.py):
+  profiles.update(onboarded_at, target_language)
+  → user_languages.upsert(user_id, language, onboarded_at)
+  → sessions.update(status=completed, end_time).
+  Fully idempotent: all three writes are full-value updates/upserts keyed by
+  stable ids, so replaying the flow converges to the same state. A crash
+  after any step is healed by re-running it — the onboarding agent's finish
+  tool and /sessions/end both finalize, whichever runs first.
+
+- `apply_fsrs_review` (cards.py):
+  cards.select(fsrs_data)
+  → cards.update(new FSRS state, next_review, last_review)
+  → card_reviews.insert(review log).
+  A crash between the card update and the log insert leaves the FSRS
+  schedule advanced with no log row — progress metrics undercount, but the
+  schedule stays correct. NOT replay-safe by itself: a re-run grades from
+  the already-advanced state and would double-advance and double-log; the
+  ended-session 409 guard on /sessions/end (below) is what prevents replay.
+
+- `end_session` (main.py):
+  ownership + active-status 409 guard
+  → reads (transcript, due cards, recent cards)
+  → post-session analyst run (the expensive LLM step, deliberately before
+    any write)
+  → sessions.update(status=completed, end_time)   [point of no return]
+  → cards.insert(new cards)
+  → card_reviews.insert per graded card
+  → sessions.update(recap).
+  The status flip is deliberately placed after the analyst run: a crash
+  before it leaves a retryable active session; a crash after it leaves a
+  completed session missing cards/recap — predictable, visible partial
+  state, and /sessions/end refuses to re-run (409), so nothing is ever
+  double-written. `new card rows` carry their FSRS state inline, and each
+  card insert is one batch call, so the card step is a single autocommit.
 """
