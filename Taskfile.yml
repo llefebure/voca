@@ -111,6 +111,12 @@ tasks:
 
   backend:
     desc: Start backend development server
+    # Backend env (supabase urls/keys, llm/logfire/cors vars) comes from
+    # src/voca/.env — provided here, never loaded by Python code
+    # (voca/settings.py reads os.environ only). Missing files are ignored by
+    # task, so a checkout that never ran env:sync fails fast with a clear
+    # settings ValidationError naming the missing vars.
+    dotenv: ['src/voca/.env']
     cmds:
       - uv run uvicorn voca.main:app --host 0.0.0.0 --port {{.BACKEND_PORT}} --reload
 

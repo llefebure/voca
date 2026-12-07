@@ -6,26 +6,20 @@ origins, the Logfire service name — resolves here. `validation_alias` choices
 keep every historical env-var name working exactly as before, including
 `LOGFIRE_SERVICE_NAME`, which the Logfire SDK also reads for itself.
 
-The app's single `load_dotenv` resolves `src/voca/.env` robustly: that file
-(generated per worktree by `scripts/worktree_env.py`) sits beside this module,
-so the path is anchored to the package location instead of the CWD. Real
-environment variables still win — python-dotenv never overrides already-set
-vars, so Taskfile dotenv exports keep precedence. Defaults live below
-(`ENV_DEFAULTS`), the same constants `scripts/worktree_env.py` writes into
-the env file, so code and generator cannot drift apart.
+Values arrive as plain environment variables — Python never loads dotenv
+files itself. The Taskfile provides the backend env file (`src/voca/.env`,
+generated per worktree by `scripts/worktree_env.py`) to each service it
+starts via its `dotenv:` entries; processes started outside the Taskfile
+must export the vars themselves (the pytest suite pre-seeds the required
+pair, see `tests/conftest.py`). Defaults live below (`ENV_DEFAULTS`), the
+same constants `scripts/worktree_env.py` writes into the env file, so code
+and generator cannot drift apart.
 """
 
 from functools import lru_cache
-from pathlib import Path
 
-from dotenv import load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-# The backend env file lives beside the package source (`src/voca/.env`).
-_ENV_FILE = Path(__file__).resolve().parent / ".env"
-load_dotenv(_ENV_FILE)
-
 
 ENV_DEFAULTS: dict[str, str] = {
     "LLM_BASE_URL": "http://localhost:11434/v1",

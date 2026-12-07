@@ -8,8 +8,10 @@ for transient chips, `{"type":"event","kind":...,"data":...}` for structured UI
 events (`panel_shown`/`panel_hidden`), and `{"type":"done"}` (or
 `{"type":"error"}`), so newlines inside payloads cannot corrupt the stream.
 At session end, an analyst applies the FSRS rubric to the transcript and writes
-new cards + recap. Serve this app with `uv run uvicorn voca.main:app` from the
-repository root.
+new cards + recap. Serve via `uv run task backend` (or `dev`): the Taskfile
+provides the backend env (`src/voca/.env`, `.worktree.env`) through its
+`dotenv:` entries; a bare `uv run uvicorn voca.main:app` requires those
+variables exported in the environment already.
 """
 
 import asyncio
