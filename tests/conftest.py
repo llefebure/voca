@@ -169,9 +169,18 @@ class FakeSupabase:
 
 @pytest.fixture
 def fake_supabase(monkeypatch):
-    """Replace the Supabase client used inside `voca.main` with a fake."""
+    """Replace the Supabase client the backend resolves with a fake.
+
+    Patches both spellings while queries migrate out of `voca.main` into the
+    `voca.db` package: `voca.db.client._client` (the lazy client seam the db
+    modules resolve through `get_client()`) and `voca.main.supabase` (main's
+    remaining direct global — auth plus the not-yet-extracted route queries).
+    The latter goes away once db.client is the only construction point.
+    """
     from voca import main as voca_main
+    from voca.db import client as db_client
 
     client = FakeSupabase()
+    monkeypatch.setattr(db_client, "_client", client)
     monkeypatch.setattr(voca_main, "supabase", client)
     return client
