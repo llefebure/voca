@@ -24,3 +24,14 @@ async def fetch_effective_profile(user_id: str, language: str | None) -> dict[st
     profile = await fetch_profile_by(user_id)
     effective_language = language or profile.get("target_language") or DEFAULT_LANGUAGE
     return {**profile, "target_language": effective_language}
+
+
+async def set_target_language(user_id: str, language: str) -> None:
+    """Point the profile at `language` — what the user lands on at next login.
+
+    The pointer only moves on purpose: at practice start and (never before)
+    at onboarding completion.
+    """
+    await run_db(
+        get_client().table("profiles").update({"target_language": language}).eq("id", user_id)
+    )

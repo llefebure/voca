@@ -47,11 +47,22 @@ from voca.agents.tutor_agent import (
     parse_tool_leak,
     tutor_agent,
 )
-from voca.db.cards import apply_fsrs_review, fetch_due_cards, fetch_recent_cards
-from voca.db.profiles import fetch_effective_profile, fetch_profile_by
-from voca.db.sessions import get_owned_session
-from voca.db.transcripts import fetch_current_panel, insert_transcript
-from voca.db.user_languages import complete_onboarding
+from voca.db.cards import apply_fsrs_review, fetch_due_cards, fetch_recent_cards, insert_cards
+from voca.db.profiles import fetch_effective_profile, fetch_profile_by, set_target_language
+from voca.db.sessions import (
+    find_open_onboarding_session,
+    get_owned_session,
+    insert_session,
+    list_user_sessions,
+    mark_session_completed,
+    save_session_recap,
+)
+from voca.db.transcripts import fetch_current_panel, fetch_session_transcript, insert_transcript
+from voca.db.user_languages import (
+    complete_onboarding,
+    is_language_onboarded,
+    stamp_last_practiced,
+)
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
@@ -135,15 +146,6 @@ def get_current_user(authorization: str | None = Header(None)):
 
 
 # --- Small Supabase helpers -----------------------------------------------------------
-
-
-async def db(query):
-    """Run a (`supabase.table(...)...`) call off the event loop and return its result.
-
-    Transitional: the remaining inline route queries below; everything already
-    migrated into `voca.db` runs through `voca.db.async_.run_db` instead.
-    """
-    return await asyncio.to_thread(query.execute)
 
 
 def compact_cards(rows: list[dict[str, Any]]) -> list[dict[str, str | None]]:
@@ -495,12 +497,9 @@ async def list_sessions(
     """Paged session list, newest first; `total` is the full count behind the page."""
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
-    query = supabase.table("sessions").select("*", count="exact").eq("user_id", user.id)
-    if language:
-        query = query.eq("language", language)
-    res = await db(query.order("created_at", desc=True).range(offset, offset + limit - 1))
+    rows, total = await list_user_sessions(user.id, language, limit, offset)
     return SessionListResponse(
-        total=res.count or 0,
+        total=total,
         sessions=[
             SessionResponse(
                 session_id=session["id"],
@@ -511,7 +510,7 @@ async def list_sessions(
                 language=session.get("language"),
                 kind=session.get("kind"),
             )
-            for session in (res.data or [])
+            for session in rows
         ],
     )
 
@@ -524,24 +523,15 @@ async def start_session(user=Depends(get_current_user)):
     # the guided onboarding conversation; its opener is written to the
     # transcript immediately so the learner reads/hears it before replying.
     kind = "onboarding" if not (profile or {}).get("onboarded_at") else "tutor"
-    res = await db(
-        supabase.table("sessions").insert(
-            {"user_id": user.id, "status": "active", "language": language, "kind": kind}
-        )
-    )
-    if not res.data:
+    session = await insert_session(user.id, language, kind)
+    if session is None:
         raise HTTPException(status_code=500, detail="Failed to create session")
-    session = res.data[0]
     now = datetime.now(UTC).isoformat()
     # Practice stamps "latest practiced" in two places: the user_languages row
     # (drives the practiced-languages dropdown ordering) and the profile pointer
     # (what the user lands on for their next login).
-    await db(
-        supabase.table("user_languages").upsert(
-            {"user_id": user.id, "language": language, "last_practiced_at": now}
-        )
-    )
-    await db(supabase.table("profiles").update({"target_language": language}).eq("id", user.id))
+    await stamp_last_practiced(user.id, language, now)
+    await set_target_language(user.id, language)
     greeting = None
     if kind == "onboarding":
         greeting = onboarding_greeting(language)
@@ -571,17 +561,8 @@ async def onboarding_start(
     requested_language = request.language if request is not None else None
     # Rejoin before creating: two calls (double-click, reload) share one session
     # — regardless of the body; the open conversation always wins.
-    res = await db(
-        supabase.table("sessions")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("kind", "onboarding")
-        .eq("status", "active")
-        .order("created_at", desc=True)
-        .limit(1)
-    )
-    if res.data:
-        session = res.data[0]
+    session = await find_open_onboarding_session(user.id)
+    if session is not None:
         return OnboardingStartResponse(
             session_id=session["id"],
             language=session.get("language") or DEFAULT_LANGUAGE,
@@ -594,35 +575,15 @@ async def onboarding_start(
         raise HTTPException(status_code=400, detail="Choose a supported language")
     # One guided conversation per language: an onboarded language is never
     # re-onboarded (the picker never offers it; this is the API guard).
-    rows = await db(
-        supabase.table("user_languages")
-        .select("onboarded_at")
-        .eq("user_id", user.id)
-        .eq("language", requested_language)
-    )
-    if any((r or {}).get("onboarded_at") for r in (rows.data or [])):
+    if await is_language_onboarded(user.id, requested_language):
         raise HTTPException(status_code=409, detail="That language is already onboarded")
     # The pick stamps the language row; completion stamps onboarded_at and —
     # only then — moves the pointer, so an abandoned pick strands nobody.
     now = datetime.now(UTC).isoformat()
-    await db(
-        supabase.table("user_languages").upsert(
-            {"user_id": user.id, "language": requested_language, "last_practiced_at": now}
-        )
-    )
-    created = await db(
-        supabase.table("sessions").insert(
-            {
-                "user_id": user.id,
-                "status": "active",
-                "language": requested_language,
-                "kind": "onboarding",
-            }
-        )
-    )
-    if not created.data:
+    await stamp_last_practiced(user.id, requested_language, now)
+    session = await insert_session(user.id, requested_language, kind="onboarding")
+    if session is None:
         raise HTTPException(status_code=500, detail="Failed to create session")
-    session = created.data[0]
     greeting = onboarding_greeting(requested_language)
     await insert_transcript(session["id"], "tutor", greeting)
     return OnboardingStartResponse(
@@ -648,12 +609,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         )
         return {"status": "session ended", "recap": None, "new_cards_count": 0}
 
-    transcript = await db(
-        supabase.table("transcripts")
-        .select("speaker, text, payload")
-        .eq("session_id", session["id"])
-        .order("created_at")
-    )
+    transcript = await fetch_session_transcript(session["id"])
     language = session.get("language")
     # The analyst sees every due card: its FSRS rubric maps the whole transcript
     # (whatever the conversation touched — panel exercises, review weaving,
@@ -667,7 +623,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         deps={
             "user_id": user.id,
             "session_id": session["id"],
-            "transcript": transcript.data or [],
+            "transcript": transcript,
             "due_cards": due_cards,
             "existing_cards": existing_cards,
             "target_language": language,
@@ -681,30 +637,24 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     # before either writing rows or putting cards in the recap.
     new_cards = harvest_new_cards(analysis.new_cards, existing_cards)
 
-    await db(
-        supabase.table("sessions")
-        .update({"status": "completed", "end_time": now})
-        .eq("id", session["id"])
-    )
+    await mark_session_completed(session["id"], now)
 
     if new_cards:
-        await db(
-            supabase.table("cards").insert(
-                [
-                    {
-                        "user_id": user.id,
-                        "type": card.type,
-                        "front": card.front,
-                        "back": card.back,
-                        "source_sentence": card.source_sentence,
-                        # The card belongs to the session's language.
-                        "language": language,
-                        "fsrs_data": new_card_state(),
-                        "next_review": now,  # new cards are due immediately
-                    }
-                    for card in new_cards
-                ]
-            )
+        await insert_cards(
+            [
+                {
+                    "user_id": user.id,
+                    "type": card.type,
+                    "front": card.front,
+                    "back": card.back,
+                    "source_sentence": card.source_sentence,
+                    # The card belongs to the session's language.
+                    "language": language,
+                    "fsrs_data": new_card_state(),
+                    "next_review": now,  # new cards are due immediately
+                }
+                for card in new_cards
+            ]
         )
 
     for review in analysis.reviewed_cards:
@@ -715,7 +665,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     # agent-invented "time spoken" (removed from the recap model).
     recap["user_word_count"] = sum(
         len((message.get("text") or "").split())
-        for message in (transcript.data or [])
+        for message in transcript
         if message.get("speaker") == "user"
     )
     # Always present so the recap page can render review material without
@@ -738,7 +688,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         }
         if not any(item["front"] == entry["front"] for item in recap["reviewed_cards"]):
             recap["reviewed_cards"].append(entry)
-    await db(supabase.table("sessions").update({"recap": recap}).eq("id", session["id"]))
+    await save_session_recap(session["id"], recap)
 
     return {
         "status": "session ended",

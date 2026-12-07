@@ -6,13 +6,32 @@ from voca.db.async_ import run_db
 from voca.db.client import get_client
 
 
+def _transcripts_query():
+    return get_client().table("transcripts")
+
+
 async def insert_transcript(
     session_id: str, speaker: str, text: str, payload: dict[str, Any] | None = None
 ) -> None:
     row: dict[str, Any] = {"session_id": session_id, "speaker": speaker, "text": text}
     if payload is not None:
         row["payload"] = payload
-    await run_db(get_client().table("transcripts").insert(row))
+    await run_db(_transcripts_query().insert(row))
+
+
+async def fetch_session_transcript(session_id: str) -> list[dict[str, Any]]:
+    """A session's chat turns (plus payload-bearing event rows) oldest first.
+
+    Chat turns stay `speaker`/`text`; system event rows keep their `payload`
+    so the analyst (and a restore replay) can read them.
+    """
+    res = await run_db(
+        _transcripts_query()
+        .select("speaker, text, payload")
+        .eq("session_id", session_id)
+        .order("created_at")
+    )
+    return res.data or []
 
 
 async def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
@@ -24,11 +43,7 @@ async def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
     stop re-showing panels that are already visible.
     """
     res = await run_db(
-        get_client()
-        .table("transcripts")
-        .select("payload")
-        .eq("session_id", session_id)
-        .order("created_at")
+        _transcripts_query().select("payload").eq("session_id", session_id).order("created_at")
     )
     current: dict[str, Any] | None = None
     for row in res.data or []:

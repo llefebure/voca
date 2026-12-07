@@ -8,10 +8,19 @@ from voca.db.client import get_client
 from voca.services.srs import VOCA_RATING_MAP, new_card_state, next_review, review_card_state
 
 
+def _cards_query():
+    return get_client().table("cards")
+
+
+async def insert_cards(rows: list[dict[str, Any]]) -> None:
+    """Append card rows (rows are built — and backstopped/deduped — by the caller)."""
+    await run_db(_cards_query().insert(rows))
+
+
 async def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
     """Cards due now (overdue or brand-new), optionally scoped to one language."""
     now = datetime.now(UTC).isoformat()
-    query = get_client().table("cards").select("*").eq("user_id", user_id)
+    query = _cards_query().select("*").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
     res = await run_db(query.or_(f"next_review.lte.{now},next_review.is.null"))
@@ -22,7 +31,7 @@ async def fetch_recent_cards(
     user_id: str, language: str | None = None, limit: int = 300
 ) -> list[dict[str, Any]]:
     """The user's most recent cards for `language`, front/back only (read-only select)."""
-    query = get_client().table("cards").select("front, back").eq("user_id", user_id)
+    query = _cards_query().select("front, back").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
     res = await run_db(query.order("created_at", desc=True).limit(limit))
@@ -47,12 +56,7 @@ async def apply_fsrs_review(
     if rating is None:  # not_attempted or an unknown outcome label
         return
     res = await run_db(
-        get_client()
-        .table("cards")
-        .select("fsrs_data")
-        .eq("id", card_id)
-        .eq("user_id", user_id)
-        .maybe_single()
+        _cards_query().select("fsrs_data").eq("id", card_id).eq("user_id", user_id).maybe_single()
     )
     if not res.data:
         return
@@ -61,8 +65,7 @@ async def apply_fsrs_review(
     current_state = res.data.get("fsrs_data") or new_card_state()
     new_state, review_log = review_card_state(current_state, rating)
     await run_db(
-        get_client()
-        .table("cards")
+        _cards_query()
         .update(
             {
                 "fsrs_data": new_state,

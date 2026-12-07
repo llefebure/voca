@@ -9,6 +9,28 @@ from datetime import UTC, datetime
 
 from voca.db.async_ import run_db
 from voca.db.client import get_client
+from voca.db.sessions import mark_session_completed
+
+
+def _language_query():
+    return get_client().table("user_languages")
+
+
+async def stamp_last_practiced(user_id: str, language: str, when: str) -> None:
+    """Stamp "latest practiced" on the language row (drives the picker ordering)."""
+    await run_db(
+        _language_query().upsert(
+            {"user_id": user_id, "language": language, "last_practiced_at": when}
+        )
+    )
+
+
+async def is_language_onboarded(user_id: str, language: str) -> bool:
+    """Whether the language row already carries an `onboarded_at` stamp."""
+    res = await run_db(
+        _language_query().select("onboarded_at").eq("user_id", user_id).eq("language", language)
+    )
+    return any((row or {}).get("onboarded_at") for row in res.data or [])
 
 
 async def complete_onboarding(user_id: str, session_id: str, language: str) -> None:
@@ -39,9 +61,4 @@ async def complete_onboarding(user_id: str, session_id: str, language: str) -> N
         .table("user_languages")
         .upsert({"user_id": user_id, "language": language, "onboarded_at": now})
     )
-    await run_db(
-        get_client()
-        .table("sessions")
-        .update({"status": "completed", "end_time": now})
-        .eq("id", session_id)
-    )
+    await mark_session_completed(session_id, now)
