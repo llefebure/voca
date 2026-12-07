@@ -191,26 +191,6 @@ def fetch_recent_cards(
     return res.data or []
 
 
-def fetch_transcript(session_id: str, since: str | None = None) -> list[dict[str, Any]]:
-    """A session's chat turns (plus payload-bearing event rows) oldest first.
-
-    `since` (an ISO timestamp) keeps only rows at/after it. Chat turns stay
-    `speaker`/`text`; system event rows keep their `payload` so restore can
-    replay them.
-    """
-    res = (
-        supabase.table("transcripts")
-        .select("speaker, text, payload, created_at")
-        .eq("session_id", session_id)
-        .order("created_at")
-        .execute()
-    )
-    rows = res.data or []
-    if since is not None:
-        rows = [row for row in rows if (row.get("created_at") or "") >= since]
-    return rows
-
-
 def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
     """The panel currently on the learner's screen, from the transcript's panel
     events (last `panel_shown`, minus superseding `panel_hidden`).
