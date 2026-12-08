@@ -1,96 +1,70 @@
 # Voca
 
-Voca is an AI-powered language learning experience designed to make acquisition natural, structured, and personalized. The interface is English; the target language is configurable per user (Spanish is supported today, more planned). It combines real-time conversational tutoring with a sophisticated post-session analysis loop to ensure continuous progress.
+Voca is an AI-powered language learning app. The interface is English; the language you're
+learning is user-selectable (Spanish and French today). One continuous tutor conversation is the
+whole experience — streamed, with speech — and whenever structured content helps, the tutor pops a
+canvas panel beside the chat. Review cards (FSRS scheduling) are harvested at session end, and a
+per-learner memory notebook carries your goals, interests, and level across conversations.
 
-## 🚀 Overview
+## What's in it
 
-Voca moves beyond simple chatbots by implementing a structured session flow powered by specialized AI agents. Instead of unstructured chatting, Voca guides learners through a designed pedagogy:
-**Opener $\rightarrow$ Small Talk $\rightarrow$ Lesson $\rightarrow$ Debrief**.
+- **One tutor conversation per session** — replies stream token by token; TTS reads them aloud.
+  Structured content (vocab, grammar, drills) arrives as tool-driven canvas panels, not menus or
+  phase machines.
+- **Per-language guided onboarding** — each language you pick starts its own guided conversation
+  (goals, interests, level) with the onboarding agent, which seeds the memory notebook.
+- **SRS review** — the session-end analyst grades recall against the FSRS rubric, harvests new
+  cards, and writes a recap; the due cards resurface in conversation.
+- **Memory over forms** — learner details are inferred from the conversation into the memory
+  notebook; you're never asked to fill one in.
 
-## 🧠 The Agent Architecture
+## How it's put together
 
-Voca leverages `pydantic-ai` to coordinate three primary agents:
+- **Backend** — Python + FastAPI + `pydantic-ai`, served by uvicorn; every agent runs on a single
+  LLM lane (Ollama, OpenAI-compatible). Chat streams over SSE; TTS is a separate Ollama speech
+  model. Start in `src/voca/main.py`; agents in `src/voca/agents/`.
+- **Frontend** — Next.js (App Router), Tailwind v4, Base UI + shadcn primitives. The chat page,
+  canvas panel, and voice picker live in `frontend/app/` and `frontend/components/`.
+- **Data** — Postgres on Neon with Managed Better Auth (Neon Auth) for identity. The backend talks
+  to Postgres directly over an asyncpg pool (JWT-verified user scoping); the browser reaches data
+  only through Neon's Data API, gated by row-level security.
+- **Principles** — the durable "why"s behind these choices, and the list reviewers check changes
+  against, live in [`ARCHITECTURE.md`](ARCHITECTURE.md). How to actually work in this repo
+  (commands, env, conventions) is [`AGENTS.md`](AGENTS.md).
 
-### 1. Session Planner Agent (`session_planner_agent`)
-Before a session begins, this agent:
-- Analyzes the user's current profile and goals.
-- Selects due SRS (Spaced Repetition System) cards, by ID.
-- Picks a lesson template and instantiates it on the fly (role play, reading comprehension, free conversation).
-- Generates a personalized "hook" to start the conversation.
+## Quickstart
 
-### 2. Tutor Agent (`tutor_agent`)
-The primary interface for the learner, responsible for:
-- Leading a natural conversation in the learner's target language.
-- Guiding the conversation through the session plan's lesson, when one exists.
-- Providing supportive, implicit, and explicit corrections.
-- Optimizing responses for Text-to-Speech (TTS).
+Prerequisites: [`uv`](https://docs.astral.sh/uv/), Node.js, and the `neon` CLI installed and
+signed in (`neon login`). Then:
 
-### 3. Post-Session Analyst Agent (`post_session_agent`)
-After the session ends, this agent processes the transcript to:
-- **Generate Review Cards**: Extract new words, phrases, and grammar points into SRS cards.
-- **Grade Progress**: Evaluate the learner's performance on attempted cards.
-- **Update Profile**: Evolve the learner's profile (interests, level) based on evidence.
-- **Create Recap**: Generate a summary of wins and key corrections.
+```bash
+uv run task dev
+```
 
-## 🛠 Tech Stack
+That syncs the Neon branch, applies migrations, ensures a dev login, and serves the backend on
+:8000 and the frontend on :3000. The full command table (tests, migrations, worktrees, e2e) is in
+[`AGENTS.md`](AGENTS.md) — it is the source of truth for how to run things here.
 
-- **Backend**: 
-  - `Python` / `FastAPI`
-  - `pydantic-ai` (Agent orchestration)
-  - `Ollama` (Local LLM serving)
-  - `Supabase` (Database, Authentication, Storage)
-  - `FSRS` (Free Spaced Repetition Scheduler for card reviews)
-- **Frontend**: 
-  - `Next.js` / `React` / `TypeScript`
-  - `Tailwind CSS`
-
-## 📂 Project Structure
+## Repo map
 
 ```text
 .
-├── frontend/           # Next.js application
-├── src/
-│   └── voca/
-│       ├── agents/     # Pydantic-AI agent definitions
-│       ├── models/    # Data models and schemas
-│       └── services/   # LLM, SRS, and Supabase integrations
-└── supabase/          # Database migrations and configurations
+├── ARCHITECTURE.md      # architecture principles — read before starting a change
+├── AGENTS.md            # operational guide: stack, commands, env, conventions
+├── neon.ts              # Neon infra-as-code: auth + Data API on every branch
+├── src/voca/            # backend (Python, FastAPI + pydantic-ai)
+│   ├── main.py          # FastAPI app: /chat (SSE), /sessions/*, /translate
+│   ├── agents/          # tutor, onboarding, post-session analyst agents
+│   ├── db/              # data-access layer: engine seam + per-table modules
+│   ├── services/        # llm, auth (JWT/JWKS), srs (FSRS), languages, memory, panel_content
+│   └── prompts/         # markdown prompt files (README inside)
+├── db/migrations/       # Neon schema, append-only (NNNN_name.sql, ledger-backed)
+├── scripts/             # migration + dev tooling (migrate, env sync, seed)
+├── tests/               # pytest suite (offline + deterministic by default)
+├── frontend/            # Next.js app (App Router)
+│   ├── app/             # pages + /api proxies (chat, tts)
+│   ├── components/      # canvas panel, chat primitives, UI kit
+│   ├── lib/             # api, languages + voices, panel events, Neon client
+│   └── tests/           # Vitest + RTL (offline); Playwright smoke in e2e/
+└── plans/               # decision history: one plan document per change
 ```
-
-## ⚙️ Setup & Installation
-
-### Prerequisites
-- Python 3.12+
-- Node.js 18+
-- Ollama (running locally)
-- Supabase account/instance
-
-### Backend Setup
-1. Navigate to `src/voca`.
-2. Create a `.env` file with the following:
-   ```env
-   SUPABASE_URL=your_supabase_url
-   SUPABASE_KEY=your_supabase_anon_key
-   LLM_BASE_URL=http://localhost:11434/v1
-   ```
-3. Install dependencies and run:
-   ```bash
-   pip install -r requirements.txt
-   python main.py
-   ```
-
-### Frontend Setup
-1. Navigate to `frontend/`.
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the development server:
-   ```bash
-   npm run dev
-   ```
-
-## 📈 Session Lifecycle
-1. **Plan**: `POST /sessions/plan` → `session_planner_agent` picks the lesson and cards (the frontend calls this right after the session starts).
-2. **Chat**: `POST /chat` → `tutor_agent` interacts with the user.
-3. **End**: `POST /sessions/end` → `post_session_agent` updates the learner's cards and profile.
