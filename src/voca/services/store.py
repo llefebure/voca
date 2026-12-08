@@ -84,7 +84,7 @@ _FILTERABLE: dict[str, set[str]] = {
     "sessions": {"id", "user_id", "kind", "status", "language"},
     "transcripts": {"session_id"},
     "cards": {"id", "user_id", "language"},
-    "card_reviews": set(),
+    "card_reviews": {"card_id", "session_id"},
     "user_languages": {"user_id", "language"},
 }
 
@@ -243,17 +243,22 @@ class TableQuery:
         return self
 
     def or_(self, expression: str) -> TableQuery:
-        """The due-cards filter: `next_review.lte.<iso>,next_review.is.null`."""
+        """The due-cards filter: `next_review.lte.<iso>,next_review.is.null`.
+
+        PostgREST token grammar: `column.op.value` — so `is.null` is op "is"
+        with value "null" (the timestamp's fractional-seconds dots are safe:
+        maxsplit keeps them in the value).
+        """
         for token in expression.split(","):
             column, op, value = token.split(".", 2)
             if column != "next_review":
                 raise ValueError(f"unsupported or_ token {token!r}")
             if op == "lte":
                 self._due_before = _iso(value)
-            elif op == "is.null":
+            elif op == "is" and value == "null":
                 continue
             else:
-                raise ValueError(f"unsupported or_ op {op!r}")
+                raise ValueError(f"unsupported or_ token {token!r}")
         return self
 
     def order(self, column: str, *, desc: bool = False) -> TableQuery:
