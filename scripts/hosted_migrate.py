@@ -16,6 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import json
+
 from scripts.worktree_env import read_kv
 
 SCRATCH = Path(".env.neon-scratch")
@@ -38,7 +40,7 @@ def main() -> int:
         _say("usage: hosted_migrate.py <branch-name>")
         return 2
     branch = argv[0]
-    previous = read_kv(Path(".neon")).get("branch")
+    previous = json.loads(Path(".neon").read_text()).get("branch") if Path(".neon").exists() else None
     _say(f"==> pinning {branch!r} (previous pin: {previous!r})")
     _run(["checkout", branch, "--no-env-pull"])
     _run(["env", "pull", "--file", str(SCRATCH)])

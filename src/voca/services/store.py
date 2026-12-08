@@ -34,6 +34,7 @@ import json
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 
@@ -162,11 +163,21 @@ def _coerce(table_name: str, column: str, value: Any) -> Any:
 
 
 def _clean_row(row: asyncpg.Record) -> dict[str, Any]:
-    """Record → plain dict with PostgREST-style wire values (ISO strings)."""
+    """Record → plain dict with PostgREST-style wire values.
+
+    Timestamps become ISO strings and UUIDs become strings — the shape the
+    old PostgREST client put on the wire (transcript `since` filters compare
+    against ISO text; response models declare string ids).
+    """
     out: dict[str, Any] = {}
     for key in row.keys():
         value = row[key]
-        out[key] = value.isoformat() if isinstance(value, datetime) else value
+        if isinstance(value, datetime):
+            out[key] = value.isoformat()
+        elif isinstance(value, UUID):
+            out[key] = str(value)
+        else:
+            out[key] = value
     return out
 
 
