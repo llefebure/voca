@@ -152,8 +152,9 @@ tasks:
     desc: Run the offline pytest suite (no Ollama or Neon needed; integration tests excluded)
     env:
       DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
-      NEON_AUTH_JWKS_URL: https://dummy.auth.example/jwks
-      NEON_AUTH_BASE_URL: https://dummy.auth.example
+      DATABASE_URL_UNPOOLED: postgresql://dummy:dummy@localhost:5432/dummy
+      NEON_AUTH_JWKS_URL: https://dummy.neon.example/jwks.json
+      NEON_AUTH_BASE_URL: https://dummy.neon.example
     cmds:
       - uv run pytest {{.CLI_ARGS}}
 
@@ -161,8 +162,9 @@ tasks:
     desc: Run every test, including live-LLM integration tests (needs Ollama running locally)
     env:
       DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
-      NEON_AUTH_JWKS_URL: https://dummy.auth.example/jwks
-      NEON_AUTH_BASE_URL: https://dummy.auth.example
+      DATABASE_URL_UNPOOLED: postgresql://dummy:dummy@localhost:5432/dummy
+      NEON_AUTH_JWKS_URL: https://dummy.neon.example/jwks.json
+      NEON_AUTH_BASE_URL: https://dummy.neon.example
     cmds:
       - uv run pytest --override-ini="addopts=" {{.CLI_ARGS}}
 
