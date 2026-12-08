@@ -23,12 +23,12 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import CodeMode
 
-agent = Agent('anthropic:claude-opus-5-5', capabilities=[CodeMode()])
+agent = Agent("anthropic:claude-opus-5-5", capabilities=[CodeMode()])
 
 
 @agent.tool_plain
 def get_weather(city: str) -> dict:
-    return {'city': city, 'temp_f': 72, 'condition': 'sunny'}
+    return {"city": city, "temp_f": 72, "condition": "sunny"}
 
 
 @agent.tool_plain
@@ -42,12 +42,12 @@ The model could generate code like:
 import asyncio
 
 paris, tokyo = await asyncio.gather(
-    get_weather(city='Paris'),
-    get_weather(city='Tokyo'),
+    get_weather(city="Paris"),
+    get_weather(city="Tokyo"),
 )
-paris_c = await convert_temp(fahrenheit=paris['temp_f'])
-tokyo_c = await convert_temp(fahrenheit=tokyo['temp_f'])
-{'paris': paris_c, 'tokyo': tokyo_c}
+paris_c = await convert_temp(fahrenheit=paris["temp_f"])
+tokyo_c = await convert_temp(fahrenheit=tokyo["temp_f"])
+{"paris": paris_c, "tokyo": tokyo_c}
 ```
 
 ## Choose Which Tools Are Sandboxed
@@ -57,10 +57,10 @@ The `tools` parameter (a Pydantic AI `ToolSelector`) controls which tools move b
 ```python
 from pydantic_ai_harness import CodeMode
 
-CodeMode(tools='all')
-CodeMode(tools=['search', 'fetch'])
-CodeMode(tools=lambda ctx, td: td.name in {'search', 'fetch'})
-CodeMode(tools={'code_mode': True})
+CodeMode(tools="all")
+CodeMode(tools=["search", "fetch"])
+CodeMode(tools=lambda ctx, td: td.name in {"search", "fetch"})
+CodeMode(tools={"code_mode": True})
 ```
 
 Metadata-based selection is useful when the project already groups tools into toolsets:
@@ -73,9 +73,9 @@ from pydantic_ai_harness import CodeMode
 search_tools = FunctionToolset(tools=[search, fetch]).with_metadata(code_mode=True)
 
 agent = Agent(
-    'anthropic:claude-opus-5-5',
+    "anthropic:claude-opus-5-5",
     toolsets=[search_tools],
-    capabilities=[CodeMode(tools={'code_mode': True})],
+    capabilities=[CodeMode(tools={"code_mode": True})],
 )
 ```
 
@@ -113,10 +113,10 @@ strings and mapping keys are stringified (`bytes` cross unchanged).
 from pydantic_ai_harness import CodeMode
 
 CodeMode(
-    tools='all',
+    tools="all",
     max_retries=3,
     max_tool_calls=25,
-    resource_limits={'max_duration_secs': 10, 'max_memory': 128 * 1024 * 1024},
+    resource_limits={"max_duration_secs": 10, "max_memory": 128 * 1024 * 1024},
 )
 ```
 
@@ -173,10 +173,10 @@ from pydantic_monty import MountDir, OSAccess
 
 from pydantic_ai_harness import CodeMode
 
-work = Path('agent-work')
+work = Path("agent-work")
 work.mkdir(exist_ok=True)  # the host directory must exist
-CodeMode(mount=MountDir(virtual_path='/work', host_path=str(work), mode='read-write'))
-CodeMode(os_access=OSAccess(environ={'API_BASE': 'https://api.example.com'}))
+CodeMode(mount=MountDir(virtual_path="/work", host_path=str(work), mode="read-write"))
+CodeMode(os_access=OSAccess(environ={"API_BASE": "https://api.example.com"}))
 ```
 
 - `mount` takes a `MountDir` or a list of them; `host_path` must already exist (`MountDir` raises `TypeError` otherwise). The default `mode='overlay'` is copy-on-write: writes are visible only within the current `run_code` call and never reach the host. Use `mode='read-write'` when writes must persist (including across `run_code` calls), `mode='read-only'` to forbid them.
@@ -232,7 +232,7 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import CodeMode
 
-agent = Agent.from_file('agent.yaml', custom_capability_types=[CodeMode])
+agent = Agent.from_file("agent.yaml", custom_capability_types=[CodeMode])
 ```
 
 ## Observability
@@ -244,9 +244,9 @@ The `run_code` tool return also carries history-only metadata keyed by nested ca
 ```python {test="skip" lint="skip"}
 for msg in result.all_messages():
     for part in msg.parts:
-        if isinstance(part, ToolReturnPart) and part.tool_name == 'run_code':
-            tool_calls = part.metadata['tool_calls']    # dict[str, ToolCallPart]
-            tool_returns = part.metadata['tool_returns'] # dict[str, ToolReturnPart]
+        if isinstance(part, ToolReturnPart) and part.tool_name == "run_code":
+            tool_calls = part.metadata["tool_calls"]  # dict[str, ToolCallPart]
+            tool_returns = part.metadata["tool_returns"]  # dict[str, ToolReturnPart]
 ```
 
 For an offline test that drives `run_code` with a `FunctionModel`, see [Testing and Debugging](./TESTING-AND-DEBUGGING.md).

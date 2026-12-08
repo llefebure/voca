@@ -1,98 +1,152 @@
 /**
- * Seeds the dev/E2E test user into the local Supabase stack: creates the auth
- * user, re-asserts its known password and confirmed email, and ensures
- * `profiles` / `user_languages` rows exist, so the login always works and the
- * signed-in smoke tests render a populated dashboard. Used by the E2E setup
- * (auth.setup.mjs) and by `uv run task dev` via scripts/ensure-dev-user.mjs,
- * using the service-role key.
+ * Seeds the dev/E2E test user into the linked Neon branch: creates the auth
+ * user through Managed Better Auth (or re-signs-in when it already exists),
+ * then stamps the onboarding state (`profiles.onboarded_at` +
+ * `target_language`, `user_languages.onboarded_at`/`last_practiced_at`)
+ * through the Neon Data API as that very user — the exactly-allowed writes
+ * the RLS policies grant the browser, so no service key exists or is needed.
+ * Used by the E2E setup (auth.setup.mjs) and by `uv run task dev` via
+ * scripts/ensure-dev-user.mjs.
  *
- * The seeder's keys are supplied by the `test:e2e` task (its dotenv loads the
- * untracked `src/voca/.env`; nothing secret is committed). That task is the
- * canonical — and only — supported way to run this suite; invoking `npx
- * playwright test` directly has no such env and fails fast below.
+ * Env comes from the task's dotenv (src/voca/.env): NEON_AUTH_BASE_URL +
+ * NEON_DATA_API_URL (worktree_env.py writes both per Neon branch). Better
+ * Auth sessions are cookie-based, so this script keeps a tiny cookie jar and
+ * fetches the JWT from the auth service's `/token` endpoint (what the neon-js
+ * client's `.token()` method hits) before calling the Data API.
+ *
+ * Profile rows exist before this runs: nothing on Neon is allowed to attach a
+ * trigger to `neon_auth.user`, so the *backend* guarantees the profile row
+ * (services/store.ensure_profile at JWT-verification time) — and this script
+ * updates it the same way the app's first request would.
  */
 
-export const TEST_EMAIL = 'e2e-test@voca.local'
-export const TEST_PASSWORD = 'voca-e2e-password-1'
+const TEST_EMAIL = process.env.SEED_EMAIL ?? 'test@test.com'
+const TEST_PASSWORD = process.env.SEED_PASSWORD ?? 'testtest'
+const TEST_LANGUAGE = process.env.SEED_LANGUAGE ?? 'es'
+
+const APP_ORIGIN = 'http://localhost:3000' // localhost origins are pre-trusted by Neon Auth
 
 function loadConfig() {
-  // Supplied by the test:e2e task's dotenv (src/voca/.env). Direct
-  // `npx playwright test` invocations have no seeding env — run the suite
-  // with `uv run task test:e2e` instead.
-  const url = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321').replace(/\/$/, '')
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!serviceKey) {
+  const authBase = (process.env.NEON_AUTH_BASE_URL ?? '/').replace(/\/$/, '')
+  const dataApi = (process.env.NEON_DATA_API_URL ?? '/').replace(/\/$/, '')
+  if (!authBase.startsWith('http') || !dataApi.startsWith('http')) {
     throw new Error(
-      'E2E seeding has no SUPABASE_SERVICE_ROLE_KEY. Run the suite via its canonical path: `uv run task test:e2e` (the task exports the keys from src/voca/.env). Also check the stack is up: `uv run task dev`.',
+      'Seeding has no NEON_AUTH_BASE_URL / NEON_DATA_API_URL. Run via ' +
+        '`uv run task ensure-dev-user` / `dev` (the task exports src/voca/.env; ' +
+        'run `uv run task env:sync` first).',
     )
   }
-  return { url, serviceKey }
+  return { authBase, dataApi }
 }
 
-export async function ensureUser() {
-  const { url, serviceKey } = loadConfig()
-  const serviceHeaders = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
+/** Minimal cookie jar: keeps only the auth service's session cookies. */
+class CookieJar {
+  constructor() {
+    this.cookies = new Map()
+  }
+
+  absorb(response) {
+    for (const setCookie of response.headers.getSetCookie?.() ?? []) {
+      const pair = setCookie.split(';')[0]
+      const name = pair.slice(0, pair.indexOf('=')).trim()
+      if (name) this.cookies.set(name, pair.slice(pair.indexOf('=') + 1).trim())
+    }
+  }
+
+  header() {
+    return [...this.cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
+  }
+}
+
+async function authPost(config, jar, path, body) {
+  const response = await fetch(`${config.authBase}/${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: APP_ORIGIN,
+      ...(jar.header() ? { Cookie: jar.header() } : {}),
+    },
+    body: JSON.stringify(body ?? {}),
+  })
+  jar.absorb(response)
+  return response
+}
+
+async function ensureUser() {
+  const config = loadConfig()
+  const jar = new CookieJar()
+
+  // Create the user; an existing account falls through to sign-in below.
+  let response = await authPost(config, jar, 'sign-up/email', {
+    name: TEST_EMAIL.split('@')[0],
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD,
+  })
+  if (!response.ok) {
+    // Re-assert the known password works — even when the account pre-existed
+    // with different credentials (e.g. a re-seed of an older branch).
+    response = await authPost(config, jar, 'sign-in/email', {
+      email: TEST_EMAIL,
+      password: TEST_PASSWORD,
+    })
+    if (!response.ok) {
+      throw new Error(`Could not seed the test user: HTTP ${response.status} (${await response.text()})`)
+    }
+  }
+
+  // The JWT (15-min EdDSA token with the `sub` + `role: authenticated`
+  // claims) — what the Data API and the Voca backend verify.
+  const tokenResponse = await fetch(`${config.authBase}/token`, {
+    headers: { Origin: APP_ORIGIN, Cookie: jar.header() },
+  })
+  if (!tokenResponse.ok) {
+    throw new Error(`Could not fetch the auth JWT: HTTP ${tokenResponse.status}`)
+  }
+  const token = (await tokenResponse.json()).token
+  if (!token) throw new Error('The auth service returned no JWT; cannot stamp onboarding state')
+
+  const apiHeaders = {
+    Authorization: `Bearer ${token}`,
+    Origin: APP_ORIGIN,
     'Content-Type': 'application/json',
   }
 
-  // Create the user; 422 just means it already exists.
-  let userId
-  const created = await fetch(`${url}/auth/v1/admin/users`, {
+  const now = new Date().toISOString()
+  // Stamp onboarded state with the user's own allowed writes (the same calls
+  // the onboarding flow makes through the browser client).
+  const profile = await fetch(`${config.dataApi}/profiles`, {
     method: 'POST',
-    headers: serviceHeaders,
-    body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, email_confirm: true }),
-  })
-  if (created.ok) {
-    userId = (await created.json()).id
-  } else if (created.status === 422) {
-    const list = await fetch(`${url}/auth/v1/admin/users?per_page=100`, {
-      headers: serviceHeaders,
-    })
-    const { users } = await list.json()
-    userId = (users ?? []).find((user) => user.email === TEST_EMAIL)?.id
-  } else {
-    throw new Error(`Could not seed the E2E user: ${created.status} ${await created.text()}`)
-  }
-  if (!userId) throw new Error(`Seeded user ${TEST_EMAIL} not found after create attempt`)
-
-  // Re-assert the known password and confirmed email, so the login always
-  // works — even when the account pre-existed with different credentials.
-  const updated = await fetch(`${url}/auth/v1/admin/users/${userId}`, {
-    method: 'PUT',
-    headers: serviceHeaders,
-    body: JSON.stringify({ password: TEST_PASSWORD, email_confirm: true }),
-  })
-  if (!updated.ok) throw new Error(`Could not re-assert the seeded user's password: ${updated.status} ${await updated.text()}`)
-
-  // profiles row (target-language pointer + the onboarding stamp so the seeded
-  // user skips the guided onboarding and lands directly in the normal chat) —
-  // upsert so re-seeds are harmless.
-  const profile = await fetch(`${url}/rest/v1/profiles`, {
-    method: 'POST',
-    headers: { ...serviceHeaders, Prefer: 'resolution=merge-duplicates' },
+    headers: { ...apiHeaders, Prefer: 'resolution=merge-duplicates' },
     body: JSON.stringify({
-      id: userId,
-      target_language: 'es',
-      onboarded_at: new Date().toISOString(),
+      id: userFromJwt(token),
+      onboarded_at: now,
+      target_language: TEST_LANGUAGE,
     }),
   })
-  if (!profile.ok) throw new Error(`Could not upsert the E2E profile: ${profile.status} ${await profile.text()}`)
-
-  // One practiced-language row so the language switcher has something to show
-  // (learner context lives per language in user_languages).
-  const languageRow = await fetch(
-    `${url}/rest/v1/user_languages`,
-    {
-      method: 'POST',
-      headers: { ...serviceHeaders, Prefer: 'resolution=merge-duplicates,on_conflict=user_id,language' },
-      body: JSON.stringify({ user_id: userId, language: 'es' }),
-    },
-  )
-  if (!languageRow.ok) {
-    throw new Error(`Could not upsert the E2E user_languages row: ${languageRow.status} ${await languageRow.text()}`)
+  if (!profile.ok) {
+    throw new Error(`Could not stamp the seeded user's profile: HTTP ${profile.status}`)
   }
 
-  return userId
+  const languageRow = await fetch(`${config.dataApi}/user_languages?on_conflict=user_id,language`, {
+    method: 'POST',
+    headers: { ...apiHeaders, Prefer: 'resolution=merge-duplicates' },
+    body: JSON.stringify({
+      user_id: userFromJwt(token),
+      language: TEST_LANGUAGE,
+      onboarded_at: now,
+      last_practiced_at: now,
+    }),
+  })
+  if (!languageRow.ok) {
+    throw new Error(`Could not upsert the seeded user_languages row: HTTP ${languageRow.status}`)
+  }
+
+  return userFromJwt(token)
 }
+
+function userFromJwt(token) {
+  const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+  return payload.sub
+}
+
+export { TEST_EMAIL, TEST_PASSWORD, ensureUser }

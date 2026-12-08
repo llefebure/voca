@@ -1,22 +1,21 @@
 """Central env-var configuration for the Voca backend (pydantic-settings).
 
 One `Settings` model, constructed once per process via `get_settings()` (cached):
-every env read — Supabase keys, the LLM lane, the log-request toggle, CORS
-origins, the Logfire service name — resolves here. `validation_alias` choices
-keep every historical env-var name working exactly as before, including
-`LOGFIRE_SERVICE_NAME`, which the Logfire SDK also reads for itself.
+every env read — the Neon database connection, the auth-service URLs the JWT
+verifier needs, the LLM lane, CORS origins, Logfire — resolves here.
 
 Values arrive as plain environment variables — Python never loads dotenv
 files itself. The Taskfile provides the backend env file (`src/voca/.env`,
-generated per worktree by `scripts/worktree_env.py`) to each service it
-starts via its `dotenv:` entries; processes started outside the Taskfile
-must export the vars themselves (the pytest suite pre-seeds the required
-pair, see `tests/conftest.py`). Defaults live below (`ENV_DEFAULTS`), the
-same constants `scripts/worktree_env.py` writes into the env file, so code
-and generator cannot drift apart.
+generated per checkout by `scripts/worktree_env.py` from the linked Neon
+branch) to each service it starts via its `dotenv:` entries; processes
+started outside the Taskfile must export the vars themselves (the pytest
+suite pre-seeds the required names, see `tests/conftest.py`). Defaults live
+below (`ENV_DEFAULTS`), the same constants `scripts/worktree_env.py` writes
+into the env file, so code and generator cannot drift apart.
 """
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,14 +40,20 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
 
-    supabase_url: str
-    """Supabase project URL."""
+    database_url: str
+    """Neon/Lakebase Postgres (pooled) URL — all app data + the memory store."""
 
-    supabase_service_role_key: str
-    """Service-role key; the backend does admin tasks (bypasses RLS)."""
+    database_url_unpooled: str | None = None
+    """Direct (pooled-free) Postgres URL for migrations and admin work."""
 
-    supabase_db_url: str | None = None
-    """Direct Postgres DSN for the agent-memory store; None → per-process fallback."""
+    neon_auth_jwks_url: str
+    """Managed Better Auth JWKS — the JWT verifier checks incoming tokens here."""
+
+    neon_auth_base_url: str
+    """Managed Better Auth base URL; its origin is the JWT issuer."""
+
+    neon_data_api_url: str | None = None
+    """PostgREST-compatible Data API URL (browser-side client); backend is direct Postgres."""
 
     llm_model: str = ENV_DEFAULTS["LLM_MODEL"]
     """The one model every agent speaks through."""
@@ -75,6 +80,12 @@ class Settings(BaseSettings):
     def frontend_url_list(self) -> list[str]:
         """`VOCA_FRONTEND_URLS` split on commas, entries stripped, empties dropped."""
         return [url.strip() for url in self.frontend_urls.split(",") if url.strip()]
+
+    @property
+    def auth_issuer(self) -> str:
+        """The JWT issuer: the origin of the Managed Better Auth base URL."""
+        split = urlsplit(self.neon_auth_base_url)
+        return f"{split.scheme}://{split.netloc}"
 
 
 @lru_cache

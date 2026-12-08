@@ -1,15 +1,14 @@
-"""Profiles-table access: the learner's identity row and language pointer."""
+"""Profiles-table access: the identity rows (identity + language pointers)."""
 
 from typing import Any
 
-from voca.db.async_ import run_db
-from voca.db.client import get_client
+from voca.db import engine
 from voca.services.languages import DEFAULT_LANGUAGE
 
 
 async def fetch_profile_by(user_id: str) -> dict[str, Any]:
     """The user's profile row, or {} when it does not exist yet."""
-    res = await run_db(get_client().table("profiles").select("*").eq("id", user_id).maybe_single())
+    res = await engine.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
     return res.data or {}
 
 
@@ -32,6 +31,4 @@ async def set_target_language(user_id: str, language: str) -> None:
     The pointer only moves on purpose: at practice start and (never before)
     at onboarding completion.
     """
-    await run_db(
-        get_client().table("profiles").update({"target_language": language}).eq("id", user_id)
-    )
+    await engine.table("profiles").update({"target_language": language}).eq("id", user_id).execute()

@@ -6,14 +6,14 @@ before adding or changing a query.
 
 ## Module map
 
-- `client.py` — the single construction point for the Supabase (service-role)
-  client, built lazily from `voca.settings.get_settings()`. Every `voca.db`
-  module — and main.py's auth dependency — resolves it via `get_client()` at
-  call time; tests inject fakes by patching this module's `_client` (the
-  `fake_supabase` fixture in `tests/conftest.py`).
-- `async_.py` — `run_db()`, the one spelling for executing a blocking PostgREST
-  call off the event loop. Every function in this package is `async` and ends
-  its query chain with `await run_db(...)`; nothing else threads DB calls.
+- `engine.py` — the single engine seam. Queries resolve at call time through
+  `engine.table(...)`, backed by `services.store` (the fluent asyncpg client
+  over Neon Lakebase Postgres; connected via `DATABASE_URL` from the branch's
+  synced env). Tests inject the offline fake by patching this module's
+  members (the `fake_store` fixture in `tests/conftest.py`). Auth-time
+  profile guarantee (`ensure_profile`) routes through here too — Neon
+  Managed Auth owns `neon_auth.user`, so instead of the old Supabase-era
+  trigger, every JWT-verified request guarantees the FK anchor row.
 - `profiles.py` / `sessions.py` / `transcripts.py` / `cards.py` /
   `user_languages.py` — per-table query functions.
 - Cross-table flows live beside their primary table (`complete_onboarding` in
@@ -22,8 +22,8 @@ before adding or changing a query.
 
 Rules of thumb for edits: a new query on an existing table joins its module;
 multi-statement flows are named functions here (or route-level composition when
-they are route-specific); never call `.execute()` directly or import the client
-glob — end the chain in `run_db(get_client().table(...))`.
+they are route-specific); never import `services.store` directly from a route —
+resolve the table through `engine.table(...)` and end the chain in `.execute()`.
 
 ## Transaction policy — autocommit, on purpose (owner decision)
 

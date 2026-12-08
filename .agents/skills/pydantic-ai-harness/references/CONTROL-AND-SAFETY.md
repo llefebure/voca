@@ -46,7 +46,7 @@ def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if returns:
         return ModelResponse(parts=[TextPart(returns[0].content)])
     # Single quotes and a trailing comma: invalid JSON without the repair.
-    return ModelResponse(parts=[ToolCallPart('greet', "{'name': 'Ada',}")])
+    return ModelResponse(parts=[ToolCallPart("greet", "{'name': 'Ada',}")])
 
 
 agent = Agent(FunctionModel(model), capabilities=[RepairToolArguments()])
@@ -54,11 +54,11 @@ agent = Agent(FunctionModel(model), capabilities=[RepairToolArguments()])
 
 @agent.tool_plain
 def greet(name: str) -> str:
-    return f'Hello, {name}!'
+    return f"Hello, {name}!"
 
 
-print(agent.run_sync('Greet Ada').output)
-#> Hello, Ada!
+print(agent.run_sync("Greet Ada").output)
+# > Hello, Ada!
 ```
 
 Gotchas: valid JSON and already-parsed dict args pass through untouched; repair is heuristic and
@@ -94,18 +94,18 @@ from pydantic_ai_harness.guardrails.detectors import (
 )
 
 agent = Agent(
-    TestModel(custom_output_text='Use key sk-ant-abcdefghijklmnopqrstuvwx'),
+    TestModel(custom_output_text="Use key sk-ant-abcdefghijklmnopqrstuvwx"),
     capabilities=[
         # A chain: runs in order; a `replace` feeds the next guard; block/retry stops it.
-        InputGuardrail(guard=[redact_secrets, blocked_keywords(['internal-only'])]),
+        InputGuardrail(guard=[redact_secrets, blocked_keywords(["internal-only"])]),
         OutputGuardrail(guard=for_text(redact_secrets)),
     ],
 )
 
-print(agent.run_sync('Summarise the internal-only roadmap').output)
-#> Blocked term: 'internal-only'.
-print(agent.run_sync('Which key do I use?').output)
-#> Use key [redacted:anthropic_key]
+print(agent.run_sync("Summarise the internal-only roadmap").output)
+# > Blocked term: 'internal-only'.
+print(agent.run_sync("Which key do I use?").output)
+# > Use key [redacted:anthropic_key]
 ```
 
 `ToolGuardrail(guard=...)` receives a `ToolCallInfo(name, args, tool_call_id)`; `result_guard`
@@ -122,29 +122,29 @@ from pydantic_ai_harness.guardrails import ToolCallInfo
 
 
 def no_prod(call: ToolCallInfo) -> GuardrailResult:
-    if call.args.get('env') == 'prod':
-        return GuardrailResult.block('Deploying to prod is not allowed.')
+    if call.args.get("env") == "prod":
+        return GuardrailResult.block("Deploying to prod is not allowed.")
     return GuardrailResult.allow()
 
 
 agent = Agent(
-    TestModel(call_tools=['deploy']),
-    capabilities=[ToolGuardrail(guard=no_prod, tools=['deploy'], hidden=['drop_db'])],
+    TestModel(call_tools=["deploy"]),
+    capabilities=[ToolGuardrail(guard=no_prod, tools=["deploy"], hidden=["drop_db"])],
 )
 
 
 @agent.tool_plain
 def deploy(env: str) -> str:
-    return f'deployed to {env}'
+    return f"deployed to {env}"
 
 
 @agent.tool_plain
 def drop_db() -> str:
-    return 'dropped'
+    return "dropped"
 
 
-print(agent.run_sync('deploy').output)
-#> {"deploy":"deployed to a"}
+print(agent.run_sync("deploy").output)
+# > {"deploy":"deployed to a"}
 ```
 
 Key parameters:
@@ -216,11 +216,11 @@ def log_detection(ctx: RunContext[None], call: ToolCallPart, verdict: DefenseRes
 
 
 agent = Agent(
-    'anthropic:claude-sonnet-5-5',
+    "anthropic:claude-sonnet-5-5",
     capabilities=[
         PromptInjectionDefender(
             block_high_risk=True,
-            tool_filter=['read_email', 'fetch_page'],
+            tool_filter=["read_email", "fetch_page"],
             on_detection=log_detection,
         )
     ],
@@ -252,12 +252,12 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import ToolCallJudge
 
 agent = Agent(
-    'anthropic:claude-sonnet-5-5',
+    "anthropic:claude-sonnet-5-5",
     capabilities=[
         ToolCallJudge(
-            'anthropic:claude-haiku-5-5',
-            question='Would this call destroy data, spend money, or expose secrets?',
-            tools=['delete_file', 'run_shell'],
+            "anthropic:claude-haiku-5-5",
+            question="Would this call destroy data, spend money, or expose secrets?",
+            tools=["delete_file", "run_shell"],
         )
     ],
 )
@@ -296,13 +296,13 @@ from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai_harness import ApprovalReviewer
 
 agent = Agent(
-    'anthropic:claude-sonnet-5-5',
+    "anthropic:claude-sonnet-5-5",
     output_type=[str, DeferredToolRequests],
     capabilities=[
         ApprovalReviewer(
-            'anthropic:claude-haiku-5-5',
-            question='Could this call destroy data, spend money, or expose secrets?',
-            tools=['run_shell'],
+            "anthropic:claude-haiku-5-5",
+            question="Could this call destroy data, spend money, or expose secrets?",
+            tools=["run_shell"],
         )
     ],
 )
@@ -341,15 +341,15 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness import SpendLimits
 from pydantic_ai_harness.spend import Budget, SpendLimitExceeded
 
-limits = SpendLimits(budgets=[Budget(tokens=1, window='total')])
+limits = SpendLimits(budgets=[Budget(tokens=1, window="total")])
 agent = Agent(TestModel(), capabilities=[limits])
 
-agent.run_sync('first')  # starts under the ceiling, then crosses it
+agent.run_sync("first")  # starts under the ceiling, then crosses it
 try:
-    agent.run_sync('second')
+    agent.run_sync("second")
 except SpendLimitExceeded:
-    print('budget exhausted')
-    #> budget exhausted
+    print("budget exhausted")
+    # > budget exhausted
 ```
 
 ```python {test="skip"}
@@ -362,13 +362,15 @@ from pydantic_ai_harness.spend import Budget, RedisSpendStore
 
 limits = SpendLimits(
     budgets=[
-        Budget(usd=Decimal(5), window='run'),
-        Budget(usd=Decimal(100), window='day', warn_at=0.8),
-        Budget(usd=Decimal(10), window='day', scope=lambda ctx: ctx.deps.tenant_id, name='tenant'),
-        Budget(usd=Decimal(20), window='day', scope=lambda ctx: ctx.model.model_name, name='per-model'),
+        Budget(usd=Decimal(5), window="run"),
+        Budget(usd=Decimal(100), window="day", warn_at=0.8),
+        Budget(usd=Decimal(10), window="day", scope=lambda ctx: ctx.deps.tenant_id, name="tenant"),
+        Budget(
+            usd=Decimal(20), window="day", scope=lambda ctx: ctx.model.model_name, name="per-model"
+        ),
     ],
-    store=RedisSpendStore(Redis.from_url('redis://localhost')),  # shared across workers
-    on_unpriced='raise',
+    store=RedisSpendStore(Redis.from_url("redis://localhost")),  # shared across workers
+    on_unpriced="raise",
 )
 ```
 
@@ -425,25 +427,27 @@ from pydantic_ai_harness.ask_user import AskUserAnswer, AskUserRequest, AskUserR
 
 
 async def pick_first(request: AskUserRequest) -> AskUserResponse:
-    answers = [AskUserAnswer(header=q.header, selected=(q.options[0].label,)) for q in request.questions]
+    answers = [
+        AskUserAnswer(header=q.header, selected=(q.options[0].label,)) for q in request.questions
+    ]
     return AskUserResponse(answers=tuple(answers))
 
 
 def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     returns = [p for p in messages[-1].parts if isinstance(p, ToolReturnPart)]
     if returns:
-        return ModelResponse(parts=[TextPart(f'User chose: {returns[0].content}')])
+        return ModelResponse(parts=[TextPart(f"User chose: {returns[0].content}")])
     question = {
-        'header': 'Database',
-        'question': 'Which database should I use?',
-        'options': [{'label': 'Postgres'}, {'label': 'SQLite'}],
+        "header": "Database",
+        "question": "Which database should I use?",
+        "options": [{"label": "Postgres"}, {"label": "SQLite"}],
     }
-    return ModelResponse(parts=[ToolCallPart('ask_user_question', {'questions': [question]})])
+    return ModelResponse(parts=[ToolCallPart("ask_user_question", {"questions": [question]})])
 
 
 agent = Agent(FunctionModel(model), capabilities=[AskUser(answerer=pick_first)])
-print(agent.run_sync('Set up storage').output)
-#> User chose: {'Database': ['Postgres']}
+print(agent.run_sync("Set up storage").output)
+# > User chose: {'Database': ['Postgres']}
 ```
 
 - Answerer: any `async (AskUserRequest) -> AskUserResponse`. `request.id` matches replies in a UI.
@@ -473,16 +477,16 @@ from pydantic_ai_harness import SystemReminders
 from pydantic_ai_harness.system_reminders import GoalReanchor, Reminder
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         SystemReminders(
             reminders=[
-                Reminder('Stay focused on the original request.', interval=5),
-                Reminder('Run the tests before finishing.', interval=10, max_fires=2),
+                Reminder("Stay focused on the original request.", interval=5),
+                Reminder("Run the tests before finishing.", interval=10, max_fires=2),
             ],
             dynamic_reminders=[
                 GoalReanchor(),
-                lambda ctx: 'Wrap up soon.' if ctx.run_step > 20 else None,
+                lambda ctx: "Wrap up soon." if ctx.run_step > 20 else None,
             ],
         )
     ],
@@ -515,12 +519,12 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import TrajectoryJudge
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         TrajectoryJudge(
-            model='test',
-            name='scope-creep',
-            instructions='Flag work that was not asked for in the original request.',
+            model="test",
+            name="scope-creep",
+            instructions="Flag work that was not asked for in the original request.",
             every=10,
             on_verdict=print,
         )

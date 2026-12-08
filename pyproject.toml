@@ -13,7 +13,7 @@ dependencies = [
     "pydantic-ai>=2.66.0",
     "pydantic-ai-harness>=0.79.0",
     "pydantic-settings>=2.16",
-    "supabase>=2.34.1",
+    "pyjwt[crypto]>=2.10",
     "uvicorn>=0.54.0",
 ]
 

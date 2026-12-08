@@ -3,27 +3,22 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from voca.db.async_ import run_db
-from voca.db.client import get_client
+from voca.db import engine
 from voca.services.srs import VOCA_RATING_MAP, new_card_state, next_review, review_card_state
-
-
-def _cards_query():
-    return get_client().table("cards")
 
 
 async def insert_cards(rows: list[dict[str, Any]]) -> None:
     """Append card rows (rows are built — and backstopped/deduped — by the caller)."""
-    await run_db(_cards_query().insert(rows))
+    await engine.table("cards").insert(rows).execute()
 
 
 async def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
     """Cards due now (overdue or brand-new), optionally scoped to one language."""
     now = datetime.now(UTC).isoformat()
-    query = _cards_query().select("*").eq("user_id", user_id)
+    query = engine.table("cards").select("*").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
-    res = await run_db(query.or_(f"next_review.lte.{now},next_review.is.null"))
+    res = await query.or_(f"next_review.lte.{now},next_review.is.null").execute()
     return res.data or []
 
 
@@ -31,10 +26,10 @@ async def fetch_recent_cards(
     user_id: str, language: str | None = None, limit: int = 300
 ) -> list[dict[str, Any]]:
     """The user's most recent cards for `language`, front/back only (read-only select)."""
-    query = _cards_query().select("front, back").eq("user_id", user_id)
+    query = engine.table("cards").select("front, back").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
-    res = await run_db(query.order("created_at", desc=True).limit(limit))
+    res = await query.order("created_at", desc=True).limit(limit).execute()
     return res.data or []
 
 
@@ -55,8 +50,8 @@ async def apply_fsrs_review(
     rating = VOCA_RATING_MAP.get(outcome)
     if rating is None:  # not_attempted or an unknown outcome label
         return
-    res = await run_db(
-        _cards_query().select("fsrs_data").eq("id", card_id).eq("user_id", user_id).maybe_single()
+    res = await (
+        engine.table("cards").select("fsrs_data").eq("id", card_id).eq("user_id", user_id).maybe_single().execute()
     )
     if not res.data:
         return
@@ -64,8 +59,8 @@ async def apply_fsrs_review(
     now = when or datetime.now(UTC).isoformat()
     current_state = res.data.get("fsrs_data") or new_card_state()
     new_state, review_log = review_card_state(current_state, rating)
-    await run_db(
-        _cards_query()
+    await (
+        engine.table("cards")
         .update(
             {
                 "fsrs_data": new_state,
@@ -74,20 +69,17 @@ async def apply_fsrs_review(
             }
         )
         .eq("id", card_id)
+        .execute()
     )
     # Append the graded review to the log so progress metrics (positive recalls,
     # review activity over time) exist; fsrs_data keeps no counts. `session_id`
     # lets recaps show this session's per-card results.
-    await run_db(
-        get_client()
-        .table("card_reviews")
-        .insert(
-            {
-                "card_id": card_id,
-                "user_id": user_id,
-                "session_id": session_id,
-                "language": language,
-                **review_log,
-            }
-        )
-    )
+    await engine.table("card_reviews").insert(
+        {
+            "card_id": card_id,
+            "user_id": user_id,
+            "session_id": session_id,
+            "language": language,
+            **review_log,
+        }
+    ).execute()

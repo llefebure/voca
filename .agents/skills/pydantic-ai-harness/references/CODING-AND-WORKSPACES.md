@@ -29,12 +29,12 @@ from pydantic_ai.exceptions import UserError
 
 from pydantic_ai_harness import Shell
 
-agent = Agent('test', capabilities=[Shell()])  # no workspace attached
+agent = Agent("test", capabilities=[Shell()])  # no workspace attached
 try:
-    agent.run_sync('List the files.')
+    agent.run_sync("List the files.")
 except UserError as e:
-    print(str(e).split('.')[0])
-    #> `Shell` needs a workspace, but none is attached to this run
+    print(str(e).split(".")[0])
+    # > `Shell` needs a workspace, but none is attached to this run
 ```
 
 - Add `LocalWorkspace('.')` (from `pydantic_ai.capabilities`; `- LocalWorkspace: .` in an agent spec)
@@ -67,10 +67,10 @@ from pydantic_ai.capabilities import LocalWorkspace
 from pydantic_ai_harness.coder import Coder
 
 agent = Agent(
-    'test',  # e.g. 'anthropic:claude-opus-5-5'
+    "test",  # e.g. 'anthropic:claude-opus-5-5'
     capabilities=[
-        LocalWorkspace('.'),
-        Coder(instructions='Run `make test` before you finish.'),
+        LocalWorkspace("."),
+        Coder(instructions="Run `make test` before you finish."),
     ],
 )
 ```
@@ -121,10 +121,10 @@ uvx --with "pydantic-ai-harness[coder]" clai -a pydantic_ai_harness.coder:coder_
 
 ```python {test="skip" lint="skip"}
 # Same conversation, same files: the history carries the workspace ref.
-result = coder.run_sync('Document it.', message_history=result.all_messages())
+result = coder.run_sync("Document it.", message_history=result.all_messages())
 # Another agent (no workspace capability of its own), same files.
 # ReadOnlyWorkspace (pydantic_ai.workspaces) leaves out shell and edit tools.
-review = reviewer.run_sync('Review it.', workspace=ReadOnlyWorkspace(result.workspace))
+review = reviewer.run_sync("Review it.", workspace=ReadOnlyWorkspace(result.workspace))
 ```
 
 History cannot move a `LocalWorkspace` to another directory. With a sandbox, `agent.to_web()` starts a
@@ -144,13 +144,13 @@ from pydantic_ai.capabilities import LocalWorkspace
 from pydantic_ai_harness import FileSystem
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
-        LocalWorkspace('.'),
+        LocalWorkspace("."),
         FileSystem(
-            tools=['read_file', 'edit_file', 'list_files', 'grep'],
-            allowed_patterns=['*.py', '*.toml'],
-            denied_patterns=['**/node_modules/*'],
+            tools=["read_file", "edit_file", "list_files", "grep"],
+            allowed_patterns=["*.py", "*.toml"],
+            denied_patterns=["**/node_modules/*"],
         ),
     ],
 )
@@ -185,13 +185,13 @@ registers only the persistent `shell` tool instead.
 ```python
 from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS, Shell
 
-Shell(allowed_commands=['ls', 'cat', 'rg'])  # allowlist; default denylist is dropped
+Shell(allowed_commands=["ls", "cat", "rg"])  # allowlist; default denylist is dropped
 Shell(denied_commands=[])  # no command-name filtering
 Shell(
-    env={'PYTHONUNBUFFERED': '1', 'ANTHROPIC_API_KEY': 'sk-...'},
+    env={"PYTHONUNBUFFERED": "1", "ANTHROPIC_API_KEY": "sk-..."},
     denied_env_patterns=LLM_API_KEY_ENV_PATTERNS,  # filters Shell(env=) only
 )
-Shell(tools=['shell'], default_timeout=270)  # persistent commands
+Shell(tools=["shell"], default_timeout=270)  # persistent commands
 ```
 
 Tool arguments: `run_command(command, timeout_seconds=None)`, `start_command(command)`,
@@ -256,17 +256,15 @@ hooks = Hooks()  # a failed run returns no result, so record its ref here
 
 
 @hooks.on.run_error
-async def keep_ref(
-    ctx: RunContext[Conversation], *, error: BaseException
-) -> AgentRunResult[Any]:
+async def keep_ref(ctx: RunContext[Conversation], *, error: BaseException) -> AgentRunResult[Any]:
     if ctx.workspace.ref is not None:
         ctx.deps.sandbox_ref = REF.dump_json(ctx.workspace.ref)
     raise error
 
 
-sandbox = ModalSandbox(working_dir='/root/project', idle_timeout=600)
+sandbox = ModalSandbox(working_dir="/root/project", idle_timeout=600)
 agent = Agent(
-    'anthropic:claude-opus-5-5',
+    "anthropic:claude-opus-5-5",
     deps_type=Conversation,
     capabilities=[sandbox, Coder(), hooks],
 )
@@ -278,7 +276,7 @@ async def turn(conv: Conversation, prompt: str) -> str:
     try:
         result = await agent.run(prompt, deps=conv, message_history=history, workspace=ref)
     except WorkspaceUnavailableError:  # expired or destroyed: start a new sandbox
-        result = await agent.run(prompt, deps=conv, message_history=history, workspace='new')
+        result = await agent.run(prompt, deps=conv, message_history=history, workspace="new")
     if result.workspace.ref is not None:
         conv.sandbox_ref = REF.dump_json(result.workspace.ref)
     conv.history = result.all_messages_json()
@@ -402,7 +400,7 @@ Loads `CLAUDE.md`/`AGENTS.md` into static instructions at run start and exposes
 ```python
 from pydantic_ai_harness import RepoContext
 
-RepoContext(home_dir='..', nested_traversal=True)  # walk up one level; follow traversal
+RepoContext(home_dir="..", nested_traversal=True)  # walk up one level; follow traversal
 ```
 
 `home_dir=None` (default) scans only the working directory; set it to walk up to that ancestor. It is

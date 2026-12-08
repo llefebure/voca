@@ -1,9 +1,9 @@
 """Settings: the backend's single env-var front door.
 
 `voca.settings.Settings` must keep every historical env-var name working
-(conftest pre-seeds the two required names before any import), resolve its
+(conftest pre-seeds the required names before any import), resolve its
 optional defaults from its `ENV_DEFAULTS`, construct exactly one instance
-per process.
+per process, and derive the JWT issuer from `NEON_AUTH_BASE_URL`.
 `scripts/worktree_env.py` shares those defaults when it generates
 `src/voca/.env`. The drift guard below fails if either side re-hard-codes a
 value instead of deriving it.
@@ -19,7 +19,8 @@ from voca.settings import Settings, get_settings
 # module defaults — regardless of a developer environment having set any of
 # them (a worktree's src/voca/.env may have been loaded into os.environ).
 OPTIONAL_ENV_VARS = (
-    "SUPABASE_DB_URL",
+    "DATABASE_URL_UNPOOLED",
+    "NEON_DATA_API_URL",
     "LLM_MODEL",
     "LLM_BASE_URL",
     "VOCA_LLM_LOG",
@@ -45,14 +46,24 @@ def test_get_settings_is_cached():
 
 
 def test_required_fields_read_the_env_names(bare_settings):
-    # conftest.py pre-seeded the two names before any voca import.
-    assert bare_settings.supabase_url == "https://dummy.supabase.co"
-    assert bare_settings.supabase_service_role_key == "dummy_key"
+    # conftest.py pre-seeded the three names before any voca import.
+    assert bare_settings.database_url == "postgresql://dummy:dummy@localhost:5432/dummy"
+    assert bare_settings.neon_auth_jwks_url == "https://dummy.neon.example/jwks.json"
+    assert bare_settings.neon_auth_base_url == "https://dummy.neon.example"
 
 
-def test_missing_supabase_pair_raises(monkeypatch):
-    monkeypatch.delenv("SUPABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+def test_missing_database_url_raises(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_missing_neon_auth_urls_raise(monkeypatch):
+    monkeypatch.delenv("NEON_AUTH_JWKS_URL", raising=False)
+    with pytest.raises(ValidationError):
+        Settings()
+    monkeypatch.setenv("NEON_AUTH_JWKS_URL", "https://dummy.neon.example/jwks.json")
+    monkeypatch.delenv("NEON_AUTH_BASE_URL", raising=False)
     with pytest.raises(ValidationError):
         Settings()
 
@@ -61,7 +72,8 @@ def test_missing_supabase_pair_raises(monkeypatch):
 
 
 def test_optional_defaults(bare_settings):
-    assert bare_settings.supabase_db_url is None
+    assert bare_settings.database_url_unpooled is None
+    assert bare_settings.neon_data_api_url is None
     assert bare_settings.llm_model == "gemma4:31b-cloud"
     assert bare_settings.llm_base_url == "http://localhost:11434/v1"
     assert bare_settings.llm_log_requests is False
@@ -74,6 +86,10 @@ def test_frontend_urls_default_is_comma_split(bare_settings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
+
+
+def test_auth_issuer_is_the_base_url_origin(bare_settings):
+    assert bare_settings.auth_issuer == "https://dummy.neon.example"
 
 
 # --- env-var aliases (historical names keep working) ---------------------------------
@@ -97,9 +113,9 @@ def test_logfire_service_name_env_alias(monkeypatch):
     assert Settings().logfire_service_name == "voca-under-test"
 
 
-def test_db_url_env_alias(monkeypatch):
-    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://postgres@127.0.0.1/db")
-    assert Settings().supabase_db_url == "postgresql://postgres@127.0.0.1/db"
+def test_unpooled_url_env_alias(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", "postgresql://postgres@127.0.0.1/db")
+    assert Settings().database_url_unpooled == "postgresql://postgres@127.0.0.1/db"
 
 
 def test_llm_env_aliases(monkeypatch):

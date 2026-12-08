@@ -1,18 +1,16 @@
 """Offline tests for scripts/new_migration.py — the migration filename generator.
 
 Filenames are generated, never hand-typed (see `uv run task migration:new`);
-these tests pin the CLI-canonical stamp format, name sanitization, and
-collision refusal against fixture directories.
+these tests pin the Neon-era sequence format (`NNNN_<name>.sql`), name
+sanitization, numbering, and collision refusal against fixture directories.
 
-The filename contract matters beyond formatting: the Supabase CLI keys
-migrations by the leading digit-run of the filename, so non-canonical names
-(e.g. underscore-dated `YYYY_MM_DD_<seq>_<name>`) degenerate to a shared
-version and any second migration of the day fails to apply. The stamp test
-below keeps the generator on the CLI-canonical format permanently.
+The filename contract matters beyond formatting: `scripts/db_migrate.py` keys
+migrations by the 4-digit `NNNN` prefix and refuses anything else, so a
+hand-typed or mis-numbered file can never silently skip application. These
+tests keep the generator on the canonical format permanently.
 """
 
 import re
-from datetime import datetime
 from pathlib import Path
 
 from scripts.new_migration import create_migration, sanitize_name
@@ -29,36 +27,52 @@ def make_dir(tmp_path: Path, *files: str) -> Path:
 # --- filename contract -------------------------------------------------------------------
 
 
-def test_created_filenames_are_cli_canonical(tmp_path):
-    """A 14-digit timestamp, then underscore, then a snake_case name."""
+def test_created_filenames_are_canonical(tmp_path):
+    """A 4-digit zero-padded sequence, then underscore, then a snake_case name."""
     migrations = make_dir(tmp_path)
-    target = create_migration("add card reviews", migrations, datetime(2026, 11, 26, 14, 5, 9))
-    assert re.fullmatch(r"20261126140509_add_card_reviews\.sql", target.name)
+    target = create_migration("add card reviews", migrations)
+    assert re.fullmatch(r"0001_add_card_reviews\.sql", target.name)
     assert target.exists()
-    assert target.stat().st_size == 0  # `supabase migration new` semantics: empty
+    assert target.stat().st_size == 0  # migration files start empty; fill in the SQL
 
 
-def test_existing_migrations_never_shift_the_stamp(tmp_path):
-    """The stamp is the clock, not a per-directory counter (the CLI sorts by it)."""
-    migrations = make_dir(tmp_path, "20260101000000_old.sql")
-    target = create_migration("new thing", migrations, datetime(2026, 11, 26, 14, 5, 9))
-    assert target.name == "20261126140509_new_thing.sql"
+def test_existing_migrations_never_shift_the_numbering(tmp_path):
+    """The next file takes the highest existing NNNN + 1 (never reuses a number)."""
+    migrations = make_dir(tmp_path, "0007_add_agent_memory.sql", "0003_initial.sql")
+    target = create_migration("new thing", migrations)
+    assert target.name == "0008_new_thing.sql"
+
+
+def test_first_migration_is_0001(tmp_path):
+    migrations = make_dir(tmp_path, "README.md")
+    target = create_migration("initial schema", migrations)
+    assert target.name == "0001_initial_schema.sql"
 
 
 # --- collision refusal ---------------------------------------------------------------
 
 
-def test_create_migration_never_overwrites_an_existing_target(tmp_path):
-    """Same `now` twice (same second-stamp) ⇒ refuse, don't overwrite."""
+def test_rapid_creations_advance_and_never_overwrite(tmp_path):
+    """Two creators called back-to-back take the next free number (no overwrite)."""
     migrations = make_dir(tmp_path)
-    now = datetime(2026, 11, 26, 9, 41, 5)
-    create_migration("initial schema", migrations, now)
+    first = create_migration("add cards", migrations)
+    second = create_migration("add cards", migrations)
+    assert first.name == "0001_add_cards.sql"
+    assert second.name == "0002_add_cards.sql"
+
+
+def test_create_migration_refuses_an_existing_target(tmp_path, monkeypatch):
+    """A number a racing creator already claimed: the loser refuses, never
+    overwrites (next_version pinned to force the collision deterministically)."""
+    from scripts import new_migration as nm
+
+    monkeypatch.setattr(nm, "next_version", lambda _d: 1)
+    migrations = make_dir(tmp_path, "0001_add_cards.sql")
     try:
-        create_migration("initial schema", migrations, now)
+        nm.create_migration("add cards", migrations)
     except FileExistsError:
-        pass
-    else:
-        raise AssertionError("existing target was silently overwritten")
+        return
+    raise AssertionError("existing target was silently overwritten")
 
 
 # --- name sanitization ----------------------------------------------------------------

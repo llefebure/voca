@@ -17,9 +17,9 @@ variables exported in the environment already.
 import asyncio
 import json
 import logging
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,10 +27,10 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from jwt import InvalidTokenError
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
-from supabase_auth.errors import AuthRetryableError
 
 from voca.agents.onboarding_agent import (
     ONBOARDING_LEAK_TOOLS,
@@ -47,8 +47,8 @@ from voca.agents.tutor_agent import (
     parse_tool_leak,
     tutor_agent,
 )
+from voca.db import engine
 from voca.db.cards import apply_fsrs_review, fetch_due_cards, fetch_recent_cards, insert_cards
-from voca.db.client import get_client
 from voca.db.profiles import fetch_effective_profile, fetch_profile_by, set_target_language
 from voca.db.sessions import (
     find_open_onboarding_session,
@@ -64,6 +64,7 @@ from voca.db.user_languages import (
     is_language_onboarded,
     stamp_last_practiced,
 )
+from voca.services.auth import TransientAuthError, verify_token
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
@@ -74,6 +75,9 @@ from voca.settings import get_settings
 # The auth-service verification is retried this many times on transient
 # failures (see get_current_user for why the final answer is 503, not 401).
 AUTH_VERIFY_ATTEMPTS = 3
+
+# Indirection so tests can elide the backoff sleeps (the auth-resilience tests).
+_backoff_sleep = asyncio.sleep
 
 # How much of the streamed tail may still be forming a leaked tool call
 # (`<tool_code>` head, `call:<name>`): hidden until it resolves into a span.
@@ -86,10 +90,18 @@ _LEAK_PASSTHROUGH_CAP = 4000
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Own the memory store's pool lifecycle (the agents resolve it per run)."""
+    """Own the data-layer pool + memory store lifecycle.
+
+    `startup_tutor_memory` opens the shared asyncpg pool (the db package and
+    the agents resolve it); the pool stays open for the whole app lifetime
+    and closes last.
+    """
     await startup_tutor_memory()
-    yield
-    await shutdown_tutor_memory()
+    try:
+        yield
+    finally:
+        await shutdown_tutor_memory()
+        await engine.close_pool()
 
 
 app = FastAPI(title="Voca Backend", lifespan=_lifespan)
@@ -113,36 +125,56 @@ app.add_middleware(
 # --- Auth ---------------------------------------------------------------------------
 
 
-def get_current_user(authorization: str | None = Header(None)):
-    """Resolve the Supabase JWT in the Authorization header to a user.
+@dataclass(frozen=True)
+class VerifiedUser:
+    """What `get_current_user` hands the endpoints: the Better Auth user id.
 
-    Transient auth-service failures raise AuthRetryableError ("timed out",
-    connection refused — e.g. the local auth container restarting): the token
-    itself is fine, so they are retried briefly and answered 503 (not 401)
-    once exhausted — the learner's message is retryable, not unauthorized.
-    A definitive rejection (invalid/expired token → AuthApiError) stays 401.
+    `id` is the JWT `sub` — every user-scoped table FKs to it. `email` comes
+    along when the token carries one (sessions always do).
+    """
+
+    id: str
+    email: str | None = None
+
+
+    pass
+
+
+async def get_current_user(authorization: str | None = Header(None)):
+    """Resolve the Neon Auth JWT in the Authorization header to a user.
+
+    The Managed Better Auth token is verified locally against the branch JWKS
+    (`voca.services.auth`). Transient verification failures — the JWKS
+    endpoint momentarily unreachable ("connection refused") — leave the token
+    itself fine, so they are retried briefly and answered 503 (not 401) once
+    exhausted: the learner's message is retryable, not unauthorized. A
+    definitive rejection (invalid/expired token → InvalidTokenError) stays 401.
     """
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(status_code=401, detail="Authorization header missing")
-    last_retryable: AuthRetryableError | None = None
+    last_transient: TransientAuthError | None = None
     for attempt in range(AUTH_VERIFY_ATTEMPTS):
         if attempt:
-            time.sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
+            await _backoff_sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
         try:
-            user = get_client().auth.get_user(token)
-        except AuthRetryableError as exc:
-            last_retryable = exc
+            payload = verify_token(token)
+        except TransientAuthError as exc:
+            last_transient = exc
             continue
-        except Exception as exc:
+        except InvalidTokenError as exc:
             raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
-        if not user or not user.user:
+        user_id = payload.get("sub")
+        if not user_id or not isinstance(user_id, str):
             raise HTTPException(status_code=401, detail="Invalid token")
-        return user.user
+        # No trigger can attach to Neon's managed `neon_auth.user`, so the
+        # backend guarantees the FK anchor profile row at verification time.
+        await engine.ensure_profile(user_id)
+        return VerifiedUser(id=user_id, email=payload.get("email"))
     raise HTTPException(
         status_code=503,
         detail="The tutor's auth service is momentarily unreachable — please try again.",
-    ) from last_retryable
+    ) from last_transient
 
 
 # --- Small Supabase helpers -----------------------------------------------------------
