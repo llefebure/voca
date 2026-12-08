@@ -375,3 +375,20 @@ def _require_pool() -> asyncpg.Pool:
 def pool() -> asyncpg.Pool:
     """The pool, for consumers that take a asyncpg.Pool (the memory store)."""
     return _require_pool()
+
+
+async def ensure_profile(user_id: str) -> None:
+    """Idempotent profile-creation hook: run at JWT-verification time.
+
+    Replaces the Supabase-era `on_auth_user_created` trigger (Neon's Managed
+    Auth owns `neon_auth.user`, so no trigger can attach to it): every
+    authenticated request guarantees the FK anchor row exists before
+    anything user-scoped is written. ON CONFLICT keeps it a cheap no-op for
+    established users. The owner-role connection bypasses RLS, matching the
+    old trigger's SECURITY DEFINER semantics.
+    """
+    async with pool().acquire() as conn:
+        await conn.execute(
+            "INSERT INTO public.profiles (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
+            user_id,
+        )

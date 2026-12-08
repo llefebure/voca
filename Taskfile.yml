@@ -16,6 +16,12 @@ tasks:
     cmds:
       - uv run python scripts/db_migrate.py
 
+  production:migrate:
+    desc: 'Apply pending migrations to the production Neon branch (pin+restore; run env:sync after)'
+    dotenv: ['src/voca/.env']
+    cmds:
+      - uv run python scripts/hosted_migrate.py production
+
   dev-branch:reset:
     desc: Rebuild the shared dev Neon branch from production (checkout --create, migrate, seed user, print connection info)
     cmds:

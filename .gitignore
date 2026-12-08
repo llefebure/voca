@@ -108,3 +108,4 @@ playwright-report/
 supabase/.temp/
 supabase/snippets/
 .neon
+.env.neon-scratch

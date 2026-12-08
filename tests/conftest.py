@@ -189,3 +189,8 @@ def fake_auth(monkeypatch):
         return {"sub": TEST_USER, "email": "user-1@voca.local"}
 
     monkeypatch.setattr(voca_main, "verify_token", fake_verify)
+
+    async def fake_ensure_profile(_user_id: str) -> None:
+        pass
+
+    monkeypatch.setattr(voca_main, "ensure_profile", fake_ensure_profile)

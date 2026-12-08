@@ -60,8 +60,16 @@ def migration_files() -> list[tuple[str, Path]]:
     return found
 
 
+def _unquote(value: str) -> str:
+    """Strip one layer of surrounding quotes (dotenv writers wrap values)."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
 def database_url() -> str:
     url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
+    url = _unquote(url or "")
     if not url:
         raise SystemExit(
             "DATABASE_URL_UNPOOLED/DATABASE_URL are not set — run via "
@@ -78,13 +86,18 @@ async def migrate(dsn: str, migrations: list[tuple[str, Path]]) -> list[str]:
     # names; Neon's local extensions must not shadow them.
     conn = await asyncpg.connect(dsn, server_settings={"search_path": "public"})
     try:
-        await conn.execute(
-            f"""CREATE TABLE IF NOT EXISTS {LEDGER_TABLE} (
-                    version TEXT PRIMARY KEY,
-                    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                )"""
-        )
-        rows = await conn.fetch(f"SELECT version FROM {LEDGER_TABLE}")
+        try:
+            rows = await conn.fetch(f"SELECT version FROM {LEDGER_TABLE}")
+        except asyncpg.UndefinedTableError:
+            # The ledger exists only once the baseline migration ran (it is the
+            # baseline's first object) or a previous runner pass created it.
+            await conn.execute(
+                f"""CREATE TABLE IF NOT EXISTS {LEDGER_TABLE} (
+                        version TEXT PRIMARY KEY,
+                        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )"""
+            )
+            rows = await conn.fetch(f"SELECT version FROM {LEDGER_TABLE}")
         done: set[str] = {r["version"] for r in rows}
         for version, path in migrations:
             if version in done:

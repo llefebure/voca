@@ -87,8 +87,15 @@ def _say(msg: str) -> None:
     print(msg, file=sys.stderr)
 
 
+def _unquote(value: str) -> str:
+    """Strip one layer of surrounding quotes (`neon env pull` wraps values)."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
 def read_kv(path: Path) -> dict[str, str]:
-    """Parse a dotenv-style file into a dict (comments/blank lines ignored)."""
+    """Parse a dotenv-style file into a dict (comments/blank lines/quotes handled)."""
     if not path.exists():
         return {}
     result: dict[str, str] = {}
@@ -97,7 +104,7 @@ def read_kv(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        result[key.strip()] = value.strip()
+        result[key.strip()] = _unquote(value.strip())
     return result
 
 
@@ -226,11 +233,15 @@ def neon_public_base_url(database_url: str) -> str:
     """The `@neon/neon-js/supabase` base URL: https://<host>/<dbname>.
 
     Per /docs/auth/migrate/from-supabase: the host and database name of the
-    connection string, served over https. The password/query parts never land
-    in the frontend env.
+    connection string, served over https; the SDK derives the Neon Auth and
+    Data API hosts by inserting `neonauth`/`apirest` labels into it. The
+    pooled host must NOT be used (its labels already carry `-pooler`, which
+    would derive 404 hosts) — only the direct endpoint's hostname is valid
+    here. The password/query parts never land in the frontend env.
     """
     parsed = urlparse(database_url)
-    return f"https://{parsed.hostname}/{parsed.path.lstrip('/')}"
+    host = (parsed.hostname or "").replace("-pooler", "")
+    return f"https://{host}/{parsed.path.lstrip('/')}"
 
 
 def write_env_files(

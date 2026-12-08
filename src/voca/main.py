@@ -58,7 +58,7 @@ from voca.services.srs import (
     next_review,
     review_card_state,
 )
-from voca.services.store import SingleRowError
+from voca.services.store import SingleRowError, ensure_profile
 from voca.services.telemetry import configure_telemetry
 from voca.settings import get_settings
 
@@ -148,6 +148,7 @@ async def get_current_user(authorization: str | None = Header(None)):
         user_id = payload.get("sub")
         if not user_id or not isinstance(user_id, str):
             raise HTTPException(status_code=401, detail="Invalid token")
+        await ensure_profile(user_id)
         return VerifiedUser(id=user_id, email=payload.get("email"))
     raise HTTPException(
         status_code=503,
