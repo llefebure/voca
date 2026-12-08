@@ -30,7 +30,7 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import Planning
 
-agent = Agent('test', capabilities=[Planning()])
+agent = Agent("test", capabilities=[Planning()])
 ```
 
 Tools: `write_plan(items)` (whole-list replace), `read_plan()`, `add_task(content, active_form)`,
@@ -46,13 +46,13 @@ One `write_plan` item (the `PlanItem` model from `pydantic_ai_harness.planning`)
 from pydantic_ai_harness.planning import PlanItem
 
 item = {
-    'id': 'mig',  # optional; generated when omitted
-    'content': 'Add the database migration',  # the only required field
-    'status': 'in_progress',  # default 'pending'
-    'active_form': 'Adding the database migration',  # shown while in progress
+    "id": "mig",  # optional; generated when omitted
+    "content": "Add the database migration",  # the only required field
+    "status": "in_progress",  # default 'pending'
+    "active_form": "Adding the database migration",  # shown while in progress
 }
 print(PlanItem.model_validate(item).status.value)
-#> in_progress
+# > in_progress
 ```
 
 Key parameters:
@@ -72,9 +72,9 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import Planning
 from pydantic_ai_harness.planning import SqlitePlanStore
 
-store = SqlitePlanStore('plan.db', session='issue-403')
-planner = Agent('test', capabilities=[Planning(store=store)])
-executor = Agent('test', capabilities=[Planning(store=store)])
+store = SqlitePlanStore("plan.db", session="issue-403")
+planner = Agent("test", capabilities=[Planning(store=store)])
+executor = Agent("test", capabilities=[Planning(store=store)])
 # await planner.run('Write a plan. Do not implement.'); await executor.run('Implement the plan.')
 ```
 
@@ -106,11 +106,11 @@ from pydantic_ai.usage import UsageLimits
 
 from pydantic_ai_harness import SubAgent, SubAgents
 
-researcher = Agent('test', name='researcher', description='Researches a topic')
-writer = Agent('test', name='writer', description='Turns notes into prose')
+researcher = Agent("test", name="researcher", description="Researches a topic")
+writer = Agent("test", name="writer", description="Turns notes into prose")
 
 orchestrator = Agent(
-    'test',
+    "test",
     capabilities=[
         SubAgents(
             agents=[
@@ -171,7 +171,7 @@ automated, untrusted task data rather than user messages.
 from pydantic_ai_harness.subagents import DelegationReports, DelegationTasks
 
 tasks = DelegationTasks()
-reports = DelegationReports(tasks, conversation_id='conversation-1')
+reports = DelegationReports(tasks, conversation_id="conversation-1")
 ```
 
 - `priority='when_idle'` (default) lets an active parent finish its current work first.
@@ -194,11 +194,11 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import DynamicWorkflow
 
-reviewer = Agent('test', name='reviewer', description='Reviews code for bugs.')
-summarizer = Agent('test', name='summarizer', description='Summarizes findings.')
+reviewer = Agent("test", name="reviewer", description="Reviews code for bugs.")
+summarizer = Agent("test", name="summarizer", description="Summarizes findings.")
 
 orchestrator = Agent(
-    'test',
+    "test",
     capabilities=[DynamicWorkflow(agents=[reviewer, summarizer], max_agent_calls=20)],
 )
 ```
@@ -208,8 +208,10 @@ What the model writes (illustrative):
 ```python {test="skip" lint="skip"}
 import asyncio
 
-reports = await asyncio.gather(reviewer(task='Review auth.py ...'), reviewer(task='Review db.py ...'))
-await summarizer(task='Summarize:\n' + '\n\n'.join(reports))
+reports = await asyncio.gather(
+    reviewer(task="Review auth.py ..."), reviewer(task="Review db.py ...")
+)
+await summarizer(task="Summarize:\n" + "\n\n".join(reports))
 ```
 
 All parameters are keyword-only: `agents` (required), `tool_name='run_workflow'`,
@@ -255,8 +257,8 @@ class Decision(BaseModel):
     risk_score: float
 
 
-agent = Agent('test', capabilities=[Advisor('anthropic:claude-opus-5-5', max_uses=1)])
-typed = Agent('test', capabilities=[Advisor('openai:gpt-5.6-sol', output_type=Decision)])
+agent = Agent("test", capabilities=[Advisor("anthropic:claude-opus-5-5", max_uses=1)])
+typed = Agent("test", capabilities=[Advisor("openai:gpt-5.6-sol", output_type=Decision)])
 ```
 
 `Advisor(model, *, mode='auto', output_type=str, max_uses=None, max_tokens=None, caching=None,
@@ -271,8 +273,10 @@ The executor decides when to consult. To require a consultation before a verdict
 @agent.output_validator
 def advised(ctx: RunContext[None], output: str) -> str:
     responses = [m for m in ctx.messages if isinstance(m, ModelResponse) and m.run_id == ctx.run_id]
-    if output == 'APPROVE' and not any(p.part_kind == 'tool-call' and p.tool_name == 'advisor' for m in responses for p in m.parts):
-        raise ModelRetry('Call `advisor` before approving.')
+    if output == "APPROVE" and not any(
+        p.part_kind == "tool-call" and p.tool_name == "advisor" for m in responses for p in m.parts
+    ):
+        raise ModelRetry("Call `advisor` before approving.")
     return output
 ```
 
@@ -306,13 +310,13 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import BackgroundTools
 
-agent = Agent('test', capabilities=[BackgroundTools()])
+agent = Agent("test", capabilities=[BackgroundTools()])
 
 
-@agent.tool_plain(metadata={'background': True})
+@agent.tool_plain(metadata={"background": True})
 async def slow_research(query: str) -> str:
     await asyncio.sleep(60)
-    return f'Findings for {query!r}'
+    return f"Findings for {query!r}"
 ```
 
 `BackgroundTools(tools={'background': True})` takes any `ToolSelector`: `'all'`, names, metadata

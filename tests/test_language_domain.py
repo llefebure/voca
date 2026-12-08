@@ -11,7 +11,7 @@ from pathlib import Path
 
 from voca.services.languages import SUPPORTED_LANGUAGES
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
+MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "db" / "migrations"
 
 # The canonical language list is the `public.language_code` CHECK VALUE IN (...)
 # list, as it evolves across migrations: the baseline's CREATE DOMAIN line,

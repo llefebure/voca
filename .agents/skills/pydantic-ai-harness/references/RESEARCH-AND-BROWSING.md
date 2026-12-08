@@ -50,9 +50,9 @@ from pydantic_ai.capabilities import LocalWorkspace
 from pydantic_ai_harness import Researcher
 from pydantic_ai_harness.researcher import DEFAULT_RESEARCHER_INSTRUCTIONS
 
-agent = Agent('test', capabilities=[LocalWorkspace('.'), Researcher()])
+agent = Agent("test", capabilities=[LocalWorkspace("."), Researcher()])
 
-custom = Researcher(instructions=DEFAULT_RESEARCHER_INSTRUCTIONS + 'Answer in French.\n')
+custom = Researcher(instructions=DEFAULT_RESEARCHER_INSTRUCTIONS + "Answer in French.\n")
 ```
 
 `Researcher(*, instructions=DEFAULT_RESEARCHER_INSTRUCTIONS, subagents=None, store=None)`:
@@ -92,8 +92,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import ExaAgent, ExaSearch
 
 agent = Agent(
-    'anthropic:claude-sonnet-5',
-    capabilities=[ExaSearch(num_results=5, include_deep_search=True), ExaAgent(effort='low')],
+    "anthropic:claude-sonnet-5",
+    capabilities=[ExaSearch(num_results=5, include_deep_search=True), ExaAgent(effort="low")],
 )
 ```
 
@@ -137,15 +137,15 @@ from pydantic_ai_harness import ExaSearch, SubAgents, ToolOutputLimits
 from pydantic_ai_harness.subagents import SubAgent
 
 researcher = Agent(
-    name='researcher',
-    description='Research one sub-question on the web; report findings with source links',
+    name="researcher",
+    description="Research one sub-question on the web; report findings with source links",
     capabilities=[ExaSearch(num_results=5), ToolOutputLimits()],
 )
 orchestrator = Agent(
-    'anthropic:claude-sonnet-5',
-    instructions='Split the question, delegate each part, then write a cited answer.',
+    "anthropic:claude-sonnet-5",
+    instructions="Split the question, delegate each part, then write a cited answer.",
     capabilities=[
-        LocalWorkspace('.'),  # ToolOutputLimits spills oversized results here
+        LocalWorkspace("."),  # ToolOutputLimits spills oversized results here
         SubAgents(agents=[SubAgent(researcher)], agent_folders=None),
     ],
 )
@@ -166,8 +166,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import YouResearch, YouSearch
 
 agent = Agent(
-    'anthropic:claude-sonnet-5',
-    capabilities=[YouSearch(freshness='month'), YouResearch(research_effort='deep')],
+    "anthropic:claude-sonnet-5",
+    capabilities=[YouSearch(freshness="month"), YouResearch(research_effort="deep")],
 )
 ```
 
@@ -216,11 +216,11 @@ class Product(BaseModel):
 
 
 agent = Agent(
-    'anthropic:claude-sonnet-5',
+    "anthropic:claude-sonnet-5",
     capabilities=[
         BrowserUse(
-            llm='anthropic:claude-sonnet-5',
-            allowed_domains=['example.com'],
+            llm="anthropic:claude-sonnet-5",
+            allowed_domains=["example.com"],
             output_schema=Product,
             agent_settings=BrowserAgentSettings(use_judge=False),
         )
@@ -271,8 +271,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness.playwright import PlaywrightBrowser
 
 agent = Agent(
-    'test',
-    capabilities=[PlaywrightBrowser(allowed_domains=['example.com'], headless=True)],
+    "test",
+    capabilities=[PlaywrightBrowser(allowed_domains=["example.com"], headless=True)],
 )
 ```
 
@@ -295,12 +295,12 @@ subclass and override `refuse` (call `super().refuse(request)` for the default v
 from pydantic_ai_harness.playwright import EgressPolicy, EgressRequest
 
 policy = EgressPolicy(
-    allowed_domains=['example.com'],
-    allowlist_reach=frozenset({'navigation', 'data', 'subframe'}),
+    allowed_domains=["example.com"],
+    allowlist_reach=frozenset({"navigation", "data", "subframe"}),
 )
-public = ('93.184.215.14',)
-print(policy.refuse(EgressRequest('https://evil.test/', 'subframe', resolved_addresses=public)))
-#> domain not in allowed_domains
+public = ("93.184.215.14",)
+print(policy.refuse(EgressRequest("https://evil.test/", "subframe", resolved_addresses=public)))
+# > domain not in allowed_domains
 ```
 
 Gotchas:

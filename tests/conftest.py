@@ -1,21 +1,23 @@
 """Shared test fixtures.
 
-Tests must run offline and deterministically: the Supabase client is replaced
-with a small fluent fake and LLM-backed agent runs are avoided (TestModel
-overrides or stubbed `run` functions).
+Tests must run offline and deterministically: the Neon data layer
+(`voca.services.store`) is replaced with a small fluent fake, JWT verification
+is stubbed, and LLM-backed agent runs are avoided (TestModel overrides or
+stubbed `run` functions).
 """
 
 import os
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
-# Must be set before `voca.services.supabase_client` is imported anywhere.
-os.environ.setdefault("SUPABASE_URL", "https://dummy.supabase.co")
-os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "dummy-service-role-key")
+# Must be set before `voca.settings` is imported anywhere.
+os.environ.setdefault("DATABASE_URL", "postgresql://dummy:dummy@localhost:5432/dummy")
+os.environ.setdefault("DATABASE_URL_UNPOOLED", "postgresql://dummy:dummy@localhost:5432/dummy")
+os.environ.setdefault("NEON_AUTH_JWKS_URL", "https://dummy.neon.example/jwks.json")
+os.environ.setdefault("NEON_AUTH_BASE_URL", "https://dummy.neon.example")
 
 
 @dataclass
@@ -26,81 +28,70 @@ class FakeResult:
 
 
 @dataclass
-class FakeAuth:
-    token: str = "valid-token"
-    user_id: str = "user-1"
-
-    def get_user(self, token: str) -> SimpleNamespace:
-        if token != self.token:
-            raise ValueError("invalid token")
-        return SimpleNamespace(user=SimpleNamespace(id=self.user_id))
-
-
-@dataclass
-class FakeSupabaseQuery:
+class FakeStoreQuery:
     """Fluent builder mirroring the supabase-py calls `voca` makes."""
 
-    client: FakeSupabase
+    client: FakeStore
     table: str
     operation: str = "select"
     filters: dict[str, Any] = field(default_factory=dict)
     payload: Any = None
 
     # --- builder methods (all return self, like the real client) ---
-    def select(self, *_args: Any, **kwargs: Any) -> FakeSupabaseQuery:
+    def select(self, *_args: Any, **kwargs: Any) -> FakeStoreQuery:
         self.operation = "select"
         self.wants_count = kwargs.get("count") is not None
         return self
 
-    def insert(self, values: Any, **_kwargs: Any) -> FakeSupabaseQuery:
+    def insert(self, values: Any, **_kwargs: Any) -> FakeStoreQuery:
         self.operation = "insert"
         self.payload = values
         rows = values if isinstance(values, list) else [values]
         self.client.inserted.setdefault(self.table, []).extend(rows)
         return self
 
-    def upsert(self, values: Any, **_kwargs: Any) -> FakeSupabaseQuery:
+    def upsert(self, values: Any, **_kwargs: Any) -> FakeStoreQuery:
         self.operation = "upsert"
         self.payload = values
         rows = values if isinstance(values, list) else [values]
         self.client.upserted.setdefault(self.table, []).extend(rows)
         return self
 
-    def update(self, values: Any, **_kwargs: Any) -> FakeSupabaseQuery:
+    def update(self, values: Any, **_kwargs: Any) -> FakeStoreQuery:
         self.operation = "update"
         self.payload = values
         return self
 
-    def eq(self, column: str, value: Any) -> FakeSupabaseQuery:
+    def eq(self, column: str, value: Any) -> FakeStoreQuery:
         self.filters[column] = value
         return self
 
-    def lt(self, _column: str, _value: Any) -> FakeSupabaseQuery:
+    def lt(self, _column: str, _value: Any) -> FakeStoreQuery:
         return self
 
-    def or_(self, _expression: str) -> FakeSupabaseQuery:
+    def or_(self, _expression: str) -> FakeStoreQuery:
         return self
 
-    def order(self, *_args: Any, **_kwargs: Any) -> FakeSupabaseQuery:
+    def order(self, *_args: Any, **_kwargs: Any) -> FakeStoreQuery:
         return self
 
-    def limit(self, *_args: Any, **_kwargs: Any) -> FakeSupabaseQuery:
+    def limit(self, *_args: Any, **_kwargs: Any) -> FakeStoreQuery:
         return self
 
-    def range(self, first: int, last: int) -> FakeSupabaseQuery:
+    def range(self, first: int, last: int) -> FakeStoreQuery:
         self._range = (first, last)
         return self
 
-    def single(self) -> FakeSupabaseQuery:
+    def single(self) -> FakeStoreQuery:
         self._single = True
         return self
 
-    def maybe_single(self) -> FakeSupabaseQuery:
+    def maybe_single(self) -> FakeStoreQuery:
         self._single = True
         return self
 
     # --- terminal call ---
-    def execute(self) -> FakeResult:
+    async def execute(self) -> FakeResult:
         key = (self.table, self.operation)
         if key in self.client.results:
             data = self.client.results[key]
@@ -137,8 +128,8 @@ class FakeSupabaseQuery:
 
 
 @dataclass
-class FakeSupabase:
-    """Fake `create_client(...)` result: `.table(...)` builder + `.auth`."""
+class FakeStore:
+    """Fake `voca.services.store`: the same `.table(...)` fluent builder + auth stub."""
 
     results: dict[tuple[str, str], Any] = field(default_factory=dict)
     inserted: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -146,10 +137,9 @@ class FakeSupabase:
     updated: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     select_filters: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     select_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
-    auth: FakeAuth = field(default_factory=FakeAuth)
 
-    def table(self, name: str) -> FakeSupabaseQuery:
-        return FakeSupabaseQuery(client=self, table=name)
+    def table(self, name: str) -> FakeStoreQuery:
+        return FakeStoreQuery(client=self, table=name)
 
     def inserted_rows(self, table: str) -> list[dict[str, Any]]:
         return self.inserted.get(table, [])
@@ -168,10 +158,34 @@ class FakeSupabase:
 
 
 @pytest.fixture
-def fake_supabase(monkeypatch):
-    """Replace the Supabase client used inside `voca.main` with a fake."""
+def fake_store(monkeypatch):
+    """Replace the data layer used inside `voca.main` with the fake."""
     from voca import main as voca_main
 
-    client = FakeSupabase()
-    monkeypatch.setattr(voca_main, "supabase", client)
+    client = FakeStore()
+    monkeypatch.setattr(voca_main, "store", client)
     return client
+
+
+VALID_TOKEN = "valid-token"
+TEST_USER = "user-1"
+
+
+@pytest.fixture(autouse=True)
+def fake_auth(monkeypatch):
+    """Stub JWT verification: `Bearer valid-token` -> the fake user; else 401 material.
+
+    Every endpoint test sends `Bearer valid-token`; token-rejection tests rely
+    on the wrong-token branch (`InvalidTokenError`) and the resilience tests
+    override `voca.main.verify_token` themselves.
+    """
+    from jwt import InvalidTokenError
+
+    from voca import main as voca_main
+
+    def fake_verify(token: str) -> dict[str, Any]:
+        if token != VALID_TOKEN:
+            raise InvalidTokenError("invalid token")
+        return {"sub": TEST_USER, "email": "user-1@voca.local"}
+
+    monkeypatch.setattr(voca_main, "verify_token", fake_verify)

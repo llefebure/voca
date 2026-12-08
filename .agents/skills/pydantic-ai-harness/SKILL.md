@@ -56,10 +56,10 @@ from pydantic_ai.capabilities import LocalWorkspace
 from pydantic_ai_harness import Coder
 
 agent = Agent(
-    'anthropic:claude-opus-5-5',
-    capabilities=[LocalWorkspace('.'), Coder()],
+    "anthropic:claude-opus-5-5",
+    capabilities=[LocalWorkspace("."), Coder()],
 )
-result = agent.run_sync('Find out why tests/test_parser.py fails and fix the bug.')
+result = agent.run_sync("Find out why tests/test_parser.py fails and fix the bug.")
 print(result.output)
 ```
 
@@ -81,7 +81,7 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import Coder
 from pydantic_ai_harness.modal_sandbox import ModalSandbox
 
-agent = Agent('anthropic:claude-opus-5-5', capabilities=[ModalSandbox(), Coder()])
+agent = Agent("anthropic:claude-opus-5-5", capabilities=[ModalSandbox(), Coder()])
 ```
 
 `E2BSandbox`, `SpritesSandbox`, and `SmolSandbox` (a local microVM) work the same way. See
@@ -104,14 +104,14 @@ model = TestModel(call_tools=[])
 agent = Agent(
     model,
     capabilities=[
-        LocalWorkspace('.'),
+        LocalWorkspace("."),
         FileSystem(read_only=True),
-        Shell(allowed_commands=['git', 'pytest']),
+        Shell(allowed_commands=["git", "pytest"]),
         Planning(),
         ClearToolResults(max_fraction=0.7),
     ],
 )
-agent.run_sync('Review the repository.')
+agent.run_sync("Review the repository.")
 print(sorted(t.name for t in model.last_model_request_parameters.function_tools))
 """
 [
@@ -151,15 +151,15 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import CodeMode
 
-agent = Agent('anthropic:claude-opus-5-5', capabilities=[CodeMode()])
+agent = Agent("anthropic:claude-opus-5-5", capabilities=[CodeMode()])
 
 
 @agent.tool_plain
 def get_temperature_f(city: str) -> float:
-    return {'Paris': 68.0, 'Tokyo': 77.0}[city]
+    return {"Paris": 68.0, "Tokyo": 77.0}[city]
 
 
-result = agent.run_sync('Report the temperature in Paris and Tokyo in Celsius.')
+result = agent.run_sync("Report the temperature in Paris and Tokyo in Celsius.")
 print(result.output)
 ```
 
@@ -175,12 +175,12 @@ from pydantic_ai_harness import Coder, Memory
 from pydantic_ai_harness.memory import FileStore
 
 agent = Agent(
-    'anthropic:claude-opus-5-5',
+    "anthropic:claude-opus-5-5",
     capabilities=[
-        LocalWorkspace('.'),  # FileStore also writes into the run's workspace
+        LocalWorkspace("."),  # FileStore also writes into the run's workspace
         Coder(),
         WebSearch(),  # core
-        Memory(FileStore('.agent-memory')),  # notes that persist across sessions
+        Memory(FileStore(".agent-memory")),  # notes that persist across sessions
     ],
 )
 ```

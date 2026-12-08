@@ -1,41 +1,51 @@
-"""Generate per-worktree env files for a stack-mode local Supabase project.
+"""Generate per-worktree env files for the hosted Neon project.
 
-With `experimental.stack = true` (see supabase/config.toml), every git
-worktree / branch gets its own local Supabase project with auto-assigned,
-stable ports and its own keys. This script starts (or attaches to) the
-current project and rewrites the untracked env files from its real values:
+Hosted-Neon era (this replaced the local Supabase `experimental.stack` mode):
+there is one Neon project (linked via the per-checkout `.neon` file), and every
+git worktree/branch gets its own Neon database **branch** — a copy-on-write
+clone of production carrying its own Auth + Data API services and its own
+connection strings. This script materializes the env files for the current
+checkout from the linked branch:
 
-- ``.worktree.env``        -> FRONTEND_PORT / BACKEND_PORT (Taskfile dotenv)
-- ``src/voca/.env``        -> SUPABASE_URL / service key + SUPABASE_DB_URL (the
-  direct Postgres DSN the agent-memory store uses) + frontend CORS ports
-- ``frontend/.env.local``  -> anon key / supabase URL / backend URL
+- pins the checkout's Neon branch (`neon checkout <name> --create`; idempotent —
+  an existing branch is pinned, not recreated; a new one gets the neon.ts
+  policy: Auth, Data API, TTL) — the git branch name, sanitized,
+  for linked worktrees; `dev` for the primary checkout,
+- pulls the branch's env (`neon env pull` into `.env.local`, Neon-managed vars
+  only),
+- maps it into the files the app reads:
 
-Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present
-in ``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
-(they are worktree-independent user overrides, usually copied from the
-main checkout once). Default values written when those lines are absent
-come from ``voca.settings``'s ``ENV_DEFAULTS`` — the single source shared
-by the app's settings model, so the generated env file and the app's
-defaults cannot drift apart.
+  ``src/voca/.env``      -> DATABASE_URL (pooled, app traffic) +
+  DATABASE_URL_UNPOOLED (migrations/admin) + NEON_AUTH_BASE_URL/NEON_AUTH_JWKS_URL
+  (JWT verification) + NEON_DATA_API_URL + NEON_BRANCH + frontend CORS ports
+  ``frontend/.env.local`` -> NEXT_PUBLIC_NEON_URL (https://<host>/<db>, the
+  `@neon/neon-js/supabase` base URL) + NEXT_PUBLIC_BACKEND_URL
+  ``.worktree.env``      -> FRONTEND_PORT / BACKEND_PORT / NEON_BRANCH
+
+Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present in
+``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
+(worktree-independent user overrides). Defaults when those lines are absent
+come from ``voca.settings``'s ``ENV_DEFAULTS``. Connection strings and keys
+never leave the env files (this script logs URLs and port numbers only).
 
 Usage (all paths relative to the repo root whose env files are written):
 
     uv run python scripts/worktree_env.py sync [--frontend-port N] [--backend-port N] [--name NAME]
 
-``sync`` runs ``supabase start --output-format json`` (idempotent; in stack
-mode the project identity is worktree path + git branch) and writes the
-files. Exit 0 on success, 1 with a readable message otherwise.
+Exit 0 on success, 1 with a readable message otherwise. Requires the `neon`
+CLI installed and authenticated (`neon login`), and the linked project.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
+import re
 import socket
 import subprocess
 import sys
 import zlib
 from pathlib import Path
+from urllib.parse import urlparse
 
 from voca.settings import ENV_DEFAULTS
 
@@ -43,20 +53,34 @@ DEFAULT_FRONTEND_PORT = 3000
 DEFAULT_BACKEND_PORT = 8000
 
 # Worktree dev-server port band. Below 10000 (tools), below 11000 (common
-# dev defaults), and away from Supabase's auto-assign range (20000-32767).
+# dev defaults).
 PORT_BAND_START = 11000
 PORT_BAND_SIZE = 2000
 
 ENV_PATH = Path("src/voca/.env")
 FRONTEND_ENV_PATH = Path("frontend/.env.local")
 PORTS_ENV_PATH = Path(".worktree.env")
+NEON_LOCAL_ENV = Path(".env.local")  # neon env pull's target; Neon-managed values
+NEON_POINTER = Path(".neon")
+
+DEV_BRANCH = "dev"
+
+# Backend env keys pulled verbatim from the branch env (Neon-managed).
+BACKEND_PASSTHROUGH = (
+    "DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "NEON_AUTH_BASE_URL",
+    "NEON_AUTH_JWKS_URL",
+    "NEON_DATA_API_URL",
+)
+
+# Keys kept from an existing src/voca/.env across syncs.
+PRESERVE_PREFIXES = ("LLM_", "LOGFIRE_")
 
 LLM_ENV_DEFAULTS: dict[str, str] = {k: v for k, v in ENV_DEFAULTS.items() if k.startswith("LLM_")}
 LOGFIRE_ENV_DEFAULTS: dict[str, str] = {
     k: v for k, v in ENV_DEFAULTS.items() if k.startswith("LOGFIRE_")
 }
-# Keys kept from an existing src/voca/.env across syncs.
-PRESERVE_PREFIXES = ("LLM_", "LOGFIRE_")
 
 
 def _say(msg: str) -> None:
@@ -114,6 +138,38 @@ def is_git_worktree() -> bool:
     return Path.cwd().joinpath(git_dir).resolve() != Path.cwd().joinpath(common_dir).resolve()
 
 
+def git_branch() -> str | None:
+    try:
+        return (
+            subprocess.run(
+                ["git", "branch", "--show-current"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            ).stdout.strip()
+            or None
+        )
+    except FileNotFoundError, subprocess.SubprocessError:
+        return None
+
+
+def neon_branch_name() -> str:
+    """`dev` on the primary checkout; the sanitized git branch in worktrees.
+
+    The main checkout is the shared dev environment (the `dev` database
+    branch, rebuilt via `uv run task dev-branch:reset`); every linked worktree
+    gets its own branch so parallel agents never share data.
+    """
+    if not is_git_worktree():
+        return DEV_BRANCH
+    branch = git_branch()
+    if not branch:
+        _say("could not read the current git branch; falling back to the shared dev branch")
+        return DEV_BRANCH
+    sanitized = re.sub(r"[^a-zA-Z0-9]+", "-", branch).strip("-") or "worktree"
+    return f"worktree-{sanitized}"[:63]
+
+
 def pick_ports(name: str, existing: dict[str, str]) -> tuple[int, int]:
     """Stable ports: explicit file > hashed band port, skipping busy ports.
 
@@ -133,57 +189,59 @@ def pick_ports(name: str, existing: dict[str, str]) -> tuple[int, int]:
     )
 
 
-def ensure_supabase_stack() -> dict:
-    """Start (or attach to) the stack-mode project; return its JSON status."""
-    _say("==> supabase start (stack mode; may take a while on first run)...")
+def ensure_neon_branch(branch: str) -> None:
+    """Pin (create if missing) the checkout's Neon branch via the CLI."""
+    _say(f"==> neon checkout {branch} (pin; --create provisions a missing branch)...")
     proc = subprocess.run(
-        ["supabase", "start", "--output-format", "json"],
+        ["neon", "checkout", branch, "--create", "--no-env-pull"],
         capture_output=True,
         text=True,
-        timeout=1200,
+        timeout=900,
     )
     if proc.returncode != 0:
-        _say(proc.stderr.strip() or proc.stdout.strip())
-        raise SystemExit(f"supabase start failed ({proc.returncode}); aborting env sync")
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        raise SystemExit("supabase start did not return valid JSON; aborting env sync") from exc
-
-
-def find_stack_env(status: dict) -> dict[str, str]:
-    """Locate the stack's env map: top-level 'env', or under each project entry."""
-    if isinstance(status.get("env"), dict):
-        return status["env"]
-    for value in status.values():
-        if isinstance(value, dict) and isinstance(value.get("env"), dict):
-            return value["env"]
-        if isinstance(value, list):
-            for entry in value:
-                if isinstance(entry, dict) and isinstance(entry.get("env"), dict):
-                    return entry["env"]
-    raise SystemExit(f"No env map in supabase status output; keys found: {list(status)}")
-
-
-def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, str]) -> None:
-    try:
-        api_url = stack_env["API_URL"].rstrip("/")
-        anon_key = stack_env["ANON_KEY"]
-        service_key = stack_env["SERVICE_ROLE_KEY"]
-    except KeyError as exc:
+        _say((proc.stdout + proc.stderr).strip())
         raise SystemExit(
-            f"Stack env map is missing {exc}; keys present: {sorted(stack_env)}"
-        ) from exc
+            f"neon checkout {branch} failed ({proc.returncode}); is the neon CLI "
+            "installed and signed in (`neon login`) and the project linked (.neon)?"
+        )
 
-    # Direct Postgres DSN: the agent-memory store (asyncpg) connects straight to
-    # Postgres, bypassing the Data API. `DB_URL` comes from the stack env; the
-    # fallback rebuilds it when only the port is known. Memory degrades
-    # gracefully in a checkout lacking it (no persistence), so absence warns
-    # instead of aborting.
-    db_url = stack_env.get("DB_URL")
-    if not db_url and stack_env.get("DB_PORT"):
-        db_url = f"postgresql://postgres:postgres@127.0.0.1:{stack_env['DB_PORT']}/postgres"
 
+def pull_neon_env() -> dict[str, str]:
+    """Fetch the pinned branch's env into .env.local and return the parsed map."""
+    _say("==> neon env pull (branch DATABASE_URL + Auth/Data API URLs)...")
+    proc = subprocess.run(
+        ["neon", "env", "pull", "--file", str(NEON_LOCAL_ENV)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    env = read_kv(NEON_LOCAL_ENV)
+    if proc.returncode != 0 or not env.get("DATABASE_URL"):
+        _say((proc.stdout + proc.stderr).strip())
+        raise SystemExit("neon env pull failed or wrote no DATABASE_URL; aborting env sync")
+    return env
+
+
+def neon_public_base_url(database_url: str) -> str:
+    """The `@neon/neon-js/supabase` base URL: https://<host>/<dbname>.
+
+    Per /docs/auth/migrate/from-supabase: the host and database name of the
+    connection string, served over https. The password/query parts never land
+    in the frontend env.
+    """
+    parsed = urlparse(database_url)
+    return f"https://{parsed.hostname}/{parsed.path.lstrip('/')}"
+
+
+def write_env_files(
+    frontend_port: int, backend_port: int, branch: str, neon_env: dict[str, str]
+) -> None:
+    missing = [key for key in BACKEND_PASSTHROUGH if not neon_env.get(key)]
+    if missing:
+        raise SystemExit(
+            f"branch env is missing {missing} — run `neon deploy` (neon.ts declares "
+            "auth + dataApi) before env sync"
+        )
     front_urls = f"http://localhost:{frontend_port},http://127.0.0.1:{frontend_port}"
 
     preserved = {
@@ -192,12 +250,19 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
         if any(k.startswith(p) for p in PRESERVE_PREFIXES)
     }
     backend_env: list[tuple[str, str]] = [
-        ("SUPABASE_URL", api_url),
-        ("SUPABASE_SERVICE_ROLE_KEY", service_key),
+        ("DATABASE_URL", neon_env["DATABASE_URL"]),
+        ("DATABASE_URL_UNPOOLED", neon_env["DATABASE_URL_UNPOOLED"]),
+        ("NEON_AUTH_BASE_URL", neon_env["NEON_AUTH_BASE_URL"]),
+        ("NEON_AUTH_JWKS_URL", neon_env["NEON_AUTH_JWKS_URL"]),
+        ("NEON_DATA_API_URL", neon_env["NEON_DATA_API_URL"]),
+        # The `@neon/neon-js/supabase` base URL the node seeder
+        # (ensure-dev-user/test:e2e) reads from this dotenv.
+        ("NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
+        ("NEON_BRANCH", branch),
         ("FRONTEND_PORT", str(frontend_port)),
         ("BACKEND_PORT", str(backend_port)),
         ("VOCA_FRONTEND_URLS", front_urls),
-        *((k, v) for k, v in [("SUPABASE_DB_URL", db_url)] if v),
+        *((k, v) for k, v in [("NEON_BRANCH_ID", neon_env.get("NEON_BRANCH_ID", ""))] if v),
         *((k, preserved.get(k, default)) for k, default in LLM_ENV_DEFAULTS.items()),
         *((k, preserved.get(k, default)) for k, default in LOGFIRE_ENV_DEFAULTS.items()),
         *(
@@ -208,17 +273,13 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
     ]
     write_kv(ENV_PATH, backend_env)
 
-    # The TTS_* overrides the voice feature reads server-side (per-language
-    # model/voice pins in frontend/lib/languages.ts) live here too: keep
-    # whatever the user set across syncs, after the generated keys.
     frontend_preserved = {
         k: v for k, v in read_kv(FRONTEND_ENV_PATH).items() if k.startswith("TTS_")
     }
     write_kv(
         FRONTEND_ENV_PATH,
         [
-            ("NEXT_PUBLIC_SUPABASE_URL", api_url),
-            ("NEXT_PUBLIC_SUPABASE_ANON_KEY", anon_key),
+            ("NEXT_PUBLIC_NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
             ("NEXT_PUBLIC_BACKEND_URL", f"http://localhost:{backend_port}"),
             *sorted(frontend_preserved.items()),
         ],
@@ -226,19 +287,27 @@ def write_env_files(frontend_port: int, backend_port: int, stack_env: dict[str, 
 
     write_kv(
         PORTS_ENV_PATH,
-        [("FRONTEND_PORT", str(frontend_port)), ("BACKEND_PORT", str(backend_port))],
+        [
+            ("FRONTEND_PORT", str(frontend_port)),
+            ("BACKEND_PORT", str(backend_port)),
+            ("NEON_BRANCH", branch),
+        ],
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["sync"], help="sync env files from the local stack")
+    parser.add_argument("command", choices=["sync"], help="sync env files from the Neon branch")
     parser.add_argument("--frontend-port", type=int, default=None, help="override frontend port")
     parser.add_argument("--backend-port", type=int, default=None, help="override backend port")
     parser.add_argument(
         "--name", default=None, help="identity for hashed port selection (default: cwd name)"
     )
     args = parser.parse_args(argv)
+
+    branch = neon_branch_name()
+    ensure_neon_branch(branch)
+    neon_env = pull_neon_env()
 
     name = args.name or Path.cwd().name
     frontend_port, backend_port = pick_ports(name, read_kv(PORTS_ENV_PATH))
@@ -247,11 +316,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.frontend_port is not None and args.backend_port is None:
         backend_port = frontend_port + 1
 
-    stack_env = find_stack_env(ensure_supabase_stack())
-    write_env_files(frontend_port, backend_port, stack_env)
+    write_env_files(frontend_port, backend_port, branch, neon_env)
     _say(f"==> wrote {ENV_PATH}, {FRONTEND_ENV_PATH}, {PORTS_ENV_PATH}")
     _say(
-        f"==> frontend :{frontend_port}, backend :{backend_port}, supabase {stack_env.get('API_URL', '?')}"
+        f"==> neon branch {branch!r}: frontend :{frontend_port}, backend :{backend_port}, "
+        f"auth {neon_env.get('NEON_AUTH_BASE_URL', '?')}"
     )
     return 0
 

@@ -47,14 +47,14 @@ async def test_fastapi_request_emits_logfire_span(
 
 @pytest.mark.asyncio
 async def test_chat_agent_run_span_carries_conversation_id(
-    client, logfire_service_name, fake_supabase, capfire: CaptureLogfire
+    client, logfire_service_name, fake_store, capfire: CaptureLogfire
 ):
     """The tutor's agent run span is stamped with the DB session id as
     `gen_ai.conversation.id` — Logfire's conversation grouping contract."""
-    fake_supabase.results[("sessions", "select")] = [
+    fake_store.results[("sessions", "select")] = [
         {"id": "sess-42", "user_id": "user-1", "status": "active", "language": "es"}
     ]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
 
     with tutor_agent.override(model=TestModel(call_tools=[])):
         response = await client.post(
@@ -83,14 +83,14 @@ async def test_chat_agent_run_span_carries_conversation_id(
 
 @pytest.mark.asyncio
 async def test_model_request_spans_capture_content(
-    client, logfire_service_name, fake_supabase, capfire: CaptureLogfire
+    client, logfire_service_name, fake_store, capfire: CaptureLogfire
 ):
     """`include_content=True`: model-request spans expose the LLM messages
     (`gen_ai.input.messages`), so prompts/completions show in the Logfire UI."""
-    fake_supabase.results[("sessions", "select")] = [
+    fake_store.results[("sessions", "select")] = [
         {"id": "sess-42", "user_id": "user-1", "status": "active", "language": "es"}
     ]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
 
     with tutor_agent.override(model=TestModel(call_tools=[])):
         response = await client.post(

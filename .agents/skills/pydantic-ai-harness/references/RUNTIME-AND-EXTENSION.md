@@ -39,19 +39,17 @@ from pydantic_ai_harness import StepPersistence
 from pydantic_ai_harness.step_persistence import InMemoryStepStore, continue_run
 
 store = InMemoryStepStore()
-agent = Agent(
-    'test', capabilities=[StepPersistence(store=store, agent_name='librarian')]
-)
+agent = Agent("test", capabilities=[StepPersistence(store=store, agent_name="librarian")])
 
 
 async def main():
-    await agent.run('Find the bug', conversation_id='conv-1')
-    run_id = (await store.list_runs(conversation_id='conv-1'))[-1].run_id
+    await agent.run("Find the bug", conversation_id="conv-1")
+    run_id = (await store.list_runs(conversation_id="conv-1"))[-1].run_id
     history = await continue_run(store, run_id=run_id)
-    await agent.run('Now fix it', message_history=history, conversation_id='conv-1')
-    runs = await store.list_runs(conversation_id='conv-1')
+    await agent.run("Now fix it", message_history=history, conversation_id="conv-1")
+    runs = await store.list_runs(conversation_id="conv-1")
     print(len(runs), runs[-1].agent_name)
-    #> 2 librarian
+    # > 2 librarian
 
 
 asyncio.run(main())
@@ -111,7 +109,7 @@ async def resume(run_id: str):
     # Take the interrupted point only when no call is in doubt: resuming from it
     # re-runs its open calls or closes them out with synthesized returns.
     history = await continue_run(store, run_id=run_id, include_interrupted=not unresolved)
-    return await agent.run('Continue.', message_history=history)
+    return await agent.run("Continue.", message_history=history)
 ```
 
 Gotchas:
@@ -160,9 +158,9 @@ from pydantic_ai.durable_exec.temporal import TemporalDurability
 from pydantic_ai_harness.coder import Coder
 
 agent = Agent(
-    'anthropic:claude-opus-5-5',
-    name='coder',
-    capabilities=[LocalWorkspace('.'), Coder(), TemporalDurability()],
+    "anthropic:claude-opus-5-5",
+    name="coder",
+    capabilities=[LocalWorkspace("."), Coder(), TemporalDurability()],
 )
 ```
 
@@ -233,8 +231,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness.aws_lambda import AWSLambdaDurability, durable_agent_handler
 
 agent = Agent(
-    'bedrock:us.amazon.nova-pro-v1:0',
-    name='support',
+    "bedrock:us.amazon.nova-pro-v1:0",
+    name="support",
     capabilities=[AWSLambdaDurability()],
 )
 
@@ -242,7 +240,7 @@ agent = Agent(
 @durable_execution
 @durable_agent_handler
 async def handler(event: dict[str, Any], context: DurableContext) -> str:
-    result = await agent.run(str(event['prompt']))
+    result = await agent.run(str(event["prompt"]))
     return result.output
 ```
 
@@ -286,15 +284,15 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness.absurd import AbsurdDurability
 
-absurd = AsyncAbsurd('postgresql://localhost/absurd', queue_name='agents')
-agent = Agent('openai:gpt-6.1-sol', name='analyst', capabilities=[AbsurdDurability()])
+absurd = AsyncAbsurd("postgresql://localhost/absurd", queue_name="agents")
+agent = Agent("openai:gpt-6.1-sol", name="analyst", capabilities=[AbsurdDurability()])
 
 
-@absurd.register_task(name='analyse')
+@absurd.register_task(name="analyse")
 async def analyse(params: JsonValue, ctx: AsyncTaskContext) -> JsonValue:
     assert isinstance(params, dict)
-    result = await agent.run(params['prompt'])
-    return {'output': result.output}
+    result = await agent.run(params["prompt"])
+    return {"output": result.output}
 ```
 
 Parameters: `AbsurdDurability(*, models=None, event_stream_handler=None, name=None,
@@ -329,14 +327,14 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness.pgtask import PGTaskDurability
 
-tasks = TaskRegistry(queue_name='agents')
-agent = Agent('openai:gpt-6.1-sol', name='analyst', capabilities=[PGTaskDurability()])
+tasks = TaskRegistry(queue_name="agents")
+agent = Agent("openai:gpt-6.1-sol", name="analyst", capabilities=[PGTaskDurability()])
 
 
-@tasks.task('analyse')
+@tasks.task("analyse")
 async def analyse(task: Task, payload: dict[str, str]) -> dict[str, str]:
-    result = await agent.run(payload['prompt'])
-    return {'output': result.output}
+    result = await agent.run(payload["prompt"])
+    return {"output": result.output}
 ```
 
 Parameters: `PGTaskDurability(*, models=None, event_stream_handler=None, name=None,
@@ -371,17 +369,15 @@ from pydantic_ai_harness import ManagedPrompt
 
 
 def echo_instructions(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    return ModelResponse(parts=[TextPart(info.instructions or '')])
+    return ModelResponse(parts=[TextPart(info.instructions or "")])
 
 
 agent = Agent(
     FunctionModel(echo_instructions),
-    capabilities=[
-        ManagedPrompt('support_agent', default='You are support.', label='production')
-    ],
+    capabilities=[ManagedPrompt("support_agent", default="You are support.", label="production")],
 )
-print(agent.run_sync('hi').output)
-#> You are support.
+print(agent.run_sync("hi").output)
+# > You are support.
 ```
 
 Parameters: `name` (positional; declared as the variable `prompt__<name>`, with hyphens turned into
@@ -410,14 +406,13 @@ from pydantic_ai.capabilities import LocalWorkspace
 
 from pydantic_ai_harness import CapabilityCreation
 
-creation = CapabilityCreation(directory=Path('.authored'))
-agent = Agent('anthropic:claude-opus-5-5', capabilities=[LocalWorkspace('.'), creation])
-
+creation = CapabilityCreation(directory=Path(".authored"))
+agent = Agent("anthropic:claude-opus-5-5", capabilities=[LocalWorkspace("."), creation])
 
 
 async def main():
     history = None
-    for prompt in ['Add a capability that logs tool calls.', 'Now refactor utils.py.']:
+    for prompt in ["Add a capability that logs tool calls.", "Now refactor utils.py."]:
         result = await agent.run(
             prompt, message_history=history, capabilities=creation.store.load_active()
         )
@@ -444,10 +439,10 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import Planning, StepPersistence
 
 spec = {
-    'model': 'test',
-    'capabilities': [
-        'Planning',
-        {'StepPersistence': {'backend': 'memory', 'agent_name': 'triage'}},
+    "model": "test",
+    "capabilities": [
+        "Planning",
+        {"StepPersistence": {"backend": "memory", "agent_name": "triage"}},
     ],
 }
 agent = Agent.from_spec(spec, custom_capability_types=[Planning, StepPersistence])
@@ -494,7 +489,7 @@ from pydantic_ai_harness.experimental.acp import (
 from pydantic_ai_harness.filesystem import FileSystem
 from pydantic_ai_harness.shell import Shell
 
-agent = Agent('anthropic:claude-opus-5-5')
+agent = Agent("anthropic:claude-opus-5-5")
 
 
 def session_config(session: AcpSession) -> AcpSessionConfig[None]:
@@ -505,10 +500,8 @@ def session_config(session: AcpSession) -> AcpSessionConfig[None]:
     )
 
 
-if __name__ == '__main__':
-    run_acp_stdio_sync(
-        agent, session_config=session_config, session_store=InMemorySessionStore()
-    )
+if __name__ == "__main__":
+    run_acp_stdio_sync(agent, session_config=session_config, session_store=InMemorySessionStore())
 ```
 
 `AcpSessionConfig` requires only `deps` (`None` for no deps); `capabilities`, `toolsets`, and

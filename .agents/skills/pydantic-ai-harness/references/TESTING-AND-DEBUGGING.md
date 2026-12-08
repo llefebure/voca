@@ -57,18 +57,18 @@ agent = Agent(capabilities=[FileSystem(), Shell()])  # production model set else
 
 def script(messages, info):
     if len(messages) == 1:
-        args = {'path': 'notes.txt', 'content': 'hi\n'}
-        return ModelResponse(parts=[ToolCallPart('write_file', args)])
+        args = {"path": "notes.txt", "content": "hi\n"}
+        return ModelResponse(parts=[ToolCallPart("write_file", args)])
     if len(messages) == 3:  # the write result is in; read the file back
-        return ModelResponse(parts=[ToolCallPart('run_command', {'command': 'cat notes.txt'})])
-    return ModelResponse(parts=[TextPart('done')])
+        return ModelResponse(parts=[ToolCallPart("run_command", {"command": "cat notes.txt"})])
+    return ModelResponse(parts=[TextPart("done")])
 
 
 with tempfile.TemporaryDirectory() as tmp:
     with agent.override(model=FunctionModel(script), workspace=LocalWorkspaceBackend(tmp)):
-        result = agent.run_sync('write a note')
-    print(repr(Path(tmp, 'notes.txt').read_text()))
-    #> 'hi\n'
+        result = agent.run_sync("write a note")
+    print(repr(Path(tmp, "notes.txt").read_text()))
+    # > 'hi\n'
 
 returns = {
     part.tool_name: part.content
@@ -76,8 +76,8 @@ returns = {
     for part in message.parts
     if isinstance(part, ToolReturnPart)
 }
-print(repr(returns['run_command']))
-#> '[stdout]\nhi\n'
+print(repr(returns["run_command"]))
+# > '[stdout]\nhi\n'
 ```
 
 - Tools in one response run concurrently, so the example reads the file back in the next model turn; do the same whenever a test needs ordering.
@@ -98,9 +98,9 @@ from pydantic_ai_harness.coder import Coder
 async def stream(messages, info):  # yield str for text, {index: DeltaToolCall} for calls
     if len(messages) == 1:
         args = '{"command": "echo hi"}'
-        yield {0: DeltaToolCall(name='shell', json_args=args, tool_call_id='c1')}
+        yield {0: DeltaToolCall(name="shell", json_args=args, tool_call_id="c1")}
     else:
-        yield 'done'
+        yield "done"
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -108,8 +108,8 @@ with tempfile.TemporaryDirectory() as tmp:
         FunctionModel(stream_function=stream),
         capabilities=[LocalWorkspace(tmp), Coder()],
     )
-    print(agent.run_sync('say hi').output)
-    #> done
+    print(agent.run_sync("say hi").output)
+    # > done
 ```
 
 ## AskUser with a Scripted Answerer
@@ -131,31 +131,30 @@ asked: list[AskUserRequest] = []
 async def pick_last(request: AskUserRequest) -> AskUserResponse:
     asked.append(request)
     answers = [
-        AskUserAnswer(header=q.header, selected=(q.options[-1].label,))
-        for q in request.questions
+        AskUserAnswer(header=q.header, selected=(q.options[-1].label,)) for q in request.questions
     ]
     return AskUserResponse(answers=tuple(answers))
 
 
 question = {
-    'header': 'Database',
-    'question': 'Which database?',
-    'options': [{'label': 'SQLite'}, {'label': 'Postgres'}],
+    "header": "Database",
+    "question": "Which database?",
+    "options": [{"label": "SQLite"}, {"label": "Postgres"}],
 }
 
 
 def script(messages, info):
     if len(messages) == 1:
-        args = {'questions': [question]}
-        return ModelResponse(parts=[ToolCallPart('ask_user_question', args)])
+        args = {"questions": [question]}
+        return ModelResponse(parts=[ToolCallPart("ask_user_question", args)])
     return ModelResponse(parts=[TextPart(messages[-1].parts[-1].model_response_str())])
 
 
 agent = Agent(FunctionModel(script), capabilities=[AskUser(answerer=pick_last)])
-print(agent.run_sync('set up storage').output)
-#> {"Database":["Postgres"]}
+print(agent.run_sync("set up storage").output)
+# > {"Database":["Postgres"]}
 print(asked[0].questions[0].header)
-#> Database
+# > Database
 ```
 
 - Schema violations (fewer than 2 options, duplicate headers, more than 10 questions, control characters) are retries to the model, and the answerer is never called.
@@ -176,21 +175,21 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness import Memory
 from pydantic_ai_harness.memory import InMemoryStore
 
-store = InMemoryStore({'main/MEMORY.md': '- prefers tabs'})
+store = InMemoryStore({"main/MEMORY.md": "- prefers tabs"})
 injected: list[str] = []
 
 
 def script(messages, info):
     if len(messages) == 1:
         injected.append(messages[0].parts[-1].content[0].content)
-        return ModelResponse(parts=[ToolCallPart('write_memory', {'content': '- uses uv'})])
-    return ModelResponse(parts=[TextPart('ok')])
+        return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "- uses uv"})])
+    return ModelResponse(parts=[TextPart("ok")])
 
 
-Agent(FunctionModel(script), capabilities=[Memory(store=store)]).run_sync('hi')
+Agent(FunctionModel(script), capabilities=[Memory(store=store)]).run_sync("hi")
 print(injected[0].splitlines()[-2])
-#> - prefers tabs
-print(store.files['main/MEMORY.md'])
+# > - prefers tabs
+print(store.files["main/MEMORY.md"])
 """
 - prefers tabs
 - uses uv
@@ -221,8 +220,8 @@ a + b"""
 
 def script(messages, info):
     if len(messages) == 1:
-        return ModelResponse(parts=[ToolCallPart('run_code', {'code': CODE})])
-    return ModelResponse(parts=[TextPart('done')])
+        return ModelResponse(parts=[ToolCallPart("run_code", {"code": CODE})])
+    return ModelResponse(parts=[TextPart("done")])
 
 
 agent = Agent(FunctionModel(script), capabilities=[CodeMode()])
@@ -233,19 +232,19 @@ def double(x: int) -> int:
     return x * 2
 
 
-result = agent.run_sync('go')
+result = agent.run_sync("go")
 (ret,) = [
     p
     for m in result.all_messages()
     for p in m.parts
-    if isinstance(p, ToolReturnPart) and p.tool_name == 'run_code'
+    if isinstance(p, ToolReturnPart) and p.tool_name == "run_code"
 ]
 print(ret.content)
-#> {'output': 'computed\n', 'result': 14}
-print([call.tool_name for call in ret.metadata['tool_calls'].values()])
-#> ['double', 'double']
-print(sorted(r.content for r in ret.metadata['tool_returns'].values()))
-#> [4, 10]
+# > {'output': 'computed\n', 'result': 14}
+print([call.tool_name for call in ret.metadata["tool_calls"].values()])
+# > ['double', 'double']
+print(sorted(r.content for r in ret.metadata["tool_returns"].values()))
+# > [4, 10]
 ```
 
 `info.function_tools` inside the model function shows what the model was offered: here only `run_code`,
@@ -277,14 +276,14 @@ tracing = Instrumentation(settings=InstrumentationSettings(tracer_provider=provi
 
 def script(messages, info):
     if len(messages) == 1:
-        return ModelResponse(parts=[ToolCallPart('write_memory', {'content': '- x'})])
-    return ModelResponse(parts=[TextPart('ok')])
+        return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "- x"})])
+    return ModelResponse(parts=[TextPart("ok")])
 
 
-Agent(FunctionModel(script), capabilities=[Memory(), tracing]).run_sync('hi')
+Agent(FunctionModel(script), capabilities=[Memory(), tracing]).run_sync("hi")
 names = [span.name for span in exporter.get_finished_spans()]
-print('memory.write' in names, 'execute_tool write_memory' in names)
-#> True True
+print("memory.write" in names, "execute_tool write_memory" in names)
+# > True True
 ```
 
 With Logfire's pytest plugin, the `capfire` fixture (`logfire.testing.CaptureLogfire`) captures the same
@@ -302,10 +301,10 @@ from pydantic_ai.exceptions import UserError
 from pydantic_ai_harness import Shell
 
 try:
-    Agent('test', capabilities=[Shell()]).run_sync('hi')
+    Agent("test", capabilities=[Shell()]).run_sync("hi")
 except UserError as e:
-    print(str(e).split('. ')[0])
-    #> `Shell` needs a workspace, but none is attached to this run
+    print(str(e).split(". ")[0])
+    # > `Shell` needs a workspace, but none is attached to this run
 ```
 
 Fix: add `LocalWorkspace('.')` (`from pydantic_ai.capabilities import LocalWorkspace`) or a sandbox

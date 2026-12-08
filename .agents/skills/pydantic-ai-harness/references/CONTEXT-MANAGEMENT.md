@@ -79,13 +79,13 @@ from pydantic_ai_harness import (
 
 
 def file_key(call: ToolCallPart) -> str | None:
-    if call.tool_name != 'read_file':
+    if call.tool_name != "read_file":
         return None
-    return call.args_as_dict().get('path')
+    return call.args_as_dict().get("path")
 
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         TieredCompaction(
             tiers=[
@@ -160,7 +160,7 @@ from pydantic_ai_harness import (
 )
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         FallbackCompaction(
             max_fraction=0.85,
@@ -196,7 +196,7 @@ from pydantic_ai_harness import (
 from pydantic_ai_harness.compaction import ContextUsageEvent
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         SummarizingCompaction(max_fraction=0.9, keep_messages=20),
         ReportContextUsage(),
@@ -207,7 +207,7 @@ agent = Agent(
 
 @agent.on_event(ContextUsageEvent)
 async def show(ctx, event):
-    print(f'{event.fraction:.0%}')
+    print(f"{event.fraction:.0%}")
 ```
 
 `WarnNearLimits` tells the model; to alert an operator, log from the `ContextUsageEvent` handler
@@ -251,9 +251,9 @@ from pydantic_ai_harness.tool_output_limits import (
 )
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
-        LocalWorkspace('.'),
+        LocalWorkspace("."),
         ToolOutputLimits(
             bands=[
                 Band(over=100_000, action=Spill()),
@@ -261,7 +261,7 @@ agent = Agent(
                 Band(over=5_000, action=Truncate()),
             ],
             per_tool={
-                'run_command': [
+                "run_command": [
                     Band(over=4_000, action=Truncate(strategy=TruncationStrategy.tail))
                 ],
             },
@@ -312,8 +312,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import WarnOnCacheBusts
 from pydantic_ai_harness.warn_on_cache_busts import CacheBustWarning
 
-agent = Agent('test', capabilities=[WarnOnCacheBusts()])
-warnings.filterwarnings('error', category=CacheBustWarning)  # fail CI on busts
+agent = Agent("test", capabilities=[WarnOnCacheBusts()])
+warnings.filterwarnings("error", category=CacheBustWarning)  # fail CI on busts
 ```
 
 Gotchas: reuse one instance across runs (marks are per `conversation_id`, held in process memory);

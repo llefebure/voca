@@ -10,10 +10,10 @@ import {
   voicesFor,
 } from '@/lib/languages'
 
-// The DB's `public.language_code` domain in supabase/migrations/ is the single
+// The DB's `public.language_code` domain in db/migrations/ is the single
 // canonical definition of the supported-language codes; this map must mirror
 // it (see the comment in lib/languages.ts).
-const MIGRATIONS_DIR = path.resolve(__dirname, '../../supabase/migrations')
+const MIGRATIONS_DIR = path.resolve(__dirname, '../../db/migrations')
 const DOMAIN_LINE =
   /CREATE\s+DOMAIN\s+public\.language_code\s+AS\s+TEXT\s+CHECK\s*\(\s*VALUE\s+IN\s*\(([^)]*)\)\)/i
 const DOMAIN_CHECK_LINE =
@@ -76,10 +76,8 @@ describe('languages', () => {
     for (const file of readdirSync(MIGRATIONS_DIR).sort()) {
       lines.push(...readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8').split('\n'))
     }
-    // The canonical list evolves across migrations: the baseline's CREATE
-    // DOMAIN line, superseded by later ALTER DOMAIN ... ADD CHECK migrations
-    // (one per added language, each re-listing the full set) — the most recent
-    // definition, in migration order, wins.
+    // The canonical list the baseline defines via `CREATE DOMAIN ... CHECK
+    // (VALUE IN (...))` — one line in the Neon baseline migration.
     const checkMatches = lines
       .map((line) => DOMAIN_CHECK_LINE.exec(line))
       .filter((m): m is RegExpExecArray => m !== null)

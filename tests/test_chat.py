@@ -114,8 +114,7 @@ async def test_chat_requires_auth(client):
 
 
 @pytest.mark.asyncio
-async def test_chat_rejects_invalid_token(client, monkeypatch, fake_supabase):
-    monkeypatch.setattr("voca.main.supabase.auth", fake_supabase.auth)
+async def test_chat_rejects_invalid_token(client, monkeypatch, fake_store):
     response = await client.post(
         "/chat",
         json={"message": "hola", "session_id": "sess-1"},
@@ -125,7 +124,7 @@ async def test_chat_rejects_invalid_token(client, monkeypatch, fake_supabase):
 
 
 @pytest.mark.asyncio
-async def test_chat_unknown_session_returns_404(client, fake_supabase):
+async def test_chat_unknown_session_returns_404(client, fake_store):
     response = await client.post(
         "/chat", json={"message": "hola", "session_id": "missing"}, headers=AUTH
     )
@@ -133,9 +132,9 @@ async def test_chat_unknown_session_returns_404(client, fake_supabase):
 
 
 @pytest.mark.asyncio
-async def test_chat_rejects_ended_sessions(client, fake_supabase):
+async def test_chat_rejects_ended_sessions(client, fake_store):
     """Ended sessions are archived: no further tutor turns."""
-    fake_supabase.results[("sessions", "select")] = [
+    fake_store.results[("sessions", "select")] = [
         {"id": "sess-1", "user_id": "user-1", "status": "completed"}
     ]
     response = await client.post(
@@ -146,10 +145,10 @@ async def test_chat_rejects_ended_sessions(client, fake_supabase):
 
 
 @pytest.mark.asyncio
-async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_supabase):
+async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_store):
     """The tutor sees the session's language pinned into the profile deps."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response(language="fr")]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_store.results[("sessions", "select")] = [active_session_response(language="fr")]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
     captured: dict[str, Any] = {}
 
     class CapturingTutor(FakeTutorAgent):
@@ -169,11 +168,11 @@ async def test_chat_passes_effective_profile_to_tutor(client, monkeypatch, fake_
 
 
 @pytest.mark.asyncio
-async def test_chat_pins_conversation_id_to_session_id(client, monkeypatch, fake_supabase):
+async def test_chat_pins_conversation_id_to_session_id(client, monkeypatch, fake_store):
     """The tutor run carries the DB session id as its Logfire conversation id,
     so every run of a session groups under one conversation in Logfire."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response(id="sess-42")]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("sessions", "select")] = [active_session_response(id="sess-42")]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
     captured: dict[str, Any] = {}
 
     class CapturingTutor(FakeTutorAgent):
@@ -192,11 +191,11 @@ async def test_chat_pins_conversation_id_to_session_id(client, monkeypatch, fake
 
 
 @pytest.mark.asyncio
-async def test_chat_includes_due_cards_in_deps(client, monkeypatch, fake_supabase):
+async def test_chat_includes_due_cards_in_deps(client, monkeypatch, fake_store):
     """Due cards ride into the tutor deps for natural review weaving."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = [
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = [
         {"id": "card-1", "front": "quisiera", "back": "I would like"}
     ]
     captured: dict[str, Any] = {}
@@ -227,12 +226,12 @@ async def test_chat_includes_due_cards_in_deps(client, monkeypatch, fake_supabas
 
 
 @pytest.mark.asyncio
-async def test_chat_streams_json_frames(client, monkeypatch, fake_supabase):
+async def test_chat_streams_json_frames(client, monkeypatch, fake_store):
     """Every SSE frame is a single-line JSON object; deltas keep their newlines."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
     # Due-card lookups are empty (no due cards seeded).
-    fake_supabase.results[("cards", "select")] = []
+    fake_store.results[("cards", "select")] = []
     chunks = ["¡Hola! ", "¿Cómo\nestás?\n", "Bien."]
     monkeypatch.setattr(voca_main, "tutor_agent", FakeTutorAgent(chunks))
 
@@ -248,17 +247,17 @@ async def test_chat_streams_json_frames(client, monkeypatch, fake_supabase):
     assert events[-1]["type"] == "done"
 
     # Both turns were persisted: the user's message, then the tutor's full reply.
-    saved = fake_supabase.inserted_rows("transcripts")
+    saved = fake_store.inserted_rows("transcripts")
     assert [row["speaker"] for row in saved] == ["user", "tutor"]
     assert saved[1]["text"] == "".join(chunks)
 
 
 @pytest.mark.asyncio
-async def test_chat_pumps_tool_events_into_the_stream(client, monkeypatch, fake_supabase):
+async def test_chat_pumps_tool_events_into_the_stream(client, monkeypatch, fake_store):
     """Structured events interleave with text deltas, in order, and persist as rows."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
     panel = {
         "id": "panel-1",
         "title": "Carta del día",
@@ -283,17 +282,17 @@ async def test_chat_pumps_tool_events_into_the_stream(client, monkeypatch, fake_
     assert structured[0]["kind"] == "panel_shown"
     assert structured[0]["data"]["panel"]["id"] == panel["id"]
     # Structured events are persisted as system transcript rows with a payload.
-    saved = fake_supabase.inserted_rows("transcripts")
+    saved = fake_store.inserted_rows("transcripts")
     payload_rows = [row for row in saved if row.get("payload")]
     assert [row["payload"]["kind"] for row in payload_rows] == ["panel_shown"]
     assert payload_rows[0]["payload"]["data"]["panel"]["id"] == panel["id"]
 
 
 @pytest.mark.asyncio
-async def test_chat_yields_error_event_on_backend_failure(client, monkeypatch, fake_supabase):
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+async def test_chat_yields_error_event_on_backend_failure(client, monkeypatch, fake_store):
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
 
     class ExplodingTutor(FakeTutorAgent):
         @contextlib.asynccontextmanager
@@ -313,10 +312,10 @@ async def test_chat_yields_error_event_on_backend_failure(client, monkeypatch, f
 
 
 @pytest.mark.asyncio
-async def test_chat_saves_partial_reply_after_failure(client, monkeypatch, fake_supabase):
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+async def test_chat_saves_partial_reply_after_failure(client, monkeypatch, fake_store):
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
 
     class PartialTutor(FakeTutorAgent):
         @contextlib.asynccontextmanager
@@ -330,7 +329,7 @@ async def test_chat_saves_partial_reply_after_failure(client, monkeypatch, fake_
     response = await client.post(
         "/chat", json={"message": "hola", "session_id": "sess-1"}, headers=AUTH
     )
-    saved = fake_supabase.inserted_rows("transcripts")
+    saved = fake_store.inserted_rows("transcripts")
     assert saved[-1]["speaker"] == "tutor"
     assert saved[-1]["text"].startswith("partial")
     assert response.status_code == 200  # the stream itself still ends cleanly
@@ -359,11 +358,11 @@ def test_pydantic_history_handles_empty_input():
 
 
 @pytest.mark.asyncio
-async def test_chat_captures_leaked_tool_call_into_a_real_event(client, monkeypatch, fake_supabase):
+async def test_chat_captures_leaked_tool_call_into_a_real_event(client, monkeypatch, fake_store):
     """`call:show_panel{...}` leaking as text becomes a panel_shown event."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
 
     leak = (
         '¡Qué picante! call:show_panel{title:<|"|>La ciencia del picante<|"|>, '
@@ -386,16 +385,16 @@ async def test_chat_captures_leaked_tool_call_into_a_real_event(client, monkeypa
     assert "call:show_panel" not in deltas
     assert "¡Qué picante!" in deltas
     # The panel is persisted as a transcript payload row.
-    payload_rows = [row for row in fake_supabase.inserted_rows("transcripts") if row.get("payload")]
+    payload_rows = [row for row in fake_store.inserted_rows("transcripts") if row.get("payload")]
     assert payload_rows and payload_rows[0]["payload"]["data"]["panel"]["id"].startswith("panel-")
 
 
 @pytest.mark.asyncio
-async def test_chat_leak_without_tool_match_stays_visible_text(client, monkeypatch, fake_supabase):
+async def test_chat_leak_without_tool_match_stays_visible_text(client, monkeypatch, fake_store):
     """A leaked span for an unknown tool is left as plain text (no crash)."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
 
     monkeypatch.setattr(
         voca_main, "tutor_agent", LeakyTutorAgent(["todo: call:some_other_tool{x:1} después"])
@@ -410,11 +409,11 @@ async def test_chat_leak_without_tool_match_stays_visible_text(client, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_chat_hide_panel_leak_hides_the_panel(client, monkeypatch, fake_supabase):
+async def test_chat_hide_panel_leak_hides_the_panel(client, monkeypatch, fake_store):
     """A leaked hide_panel call closes the panel: panel_hidden event, panel_id kept."""
-    fake_supabase.results[("sessions", "select")] = [active_session_response()]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1"}]
-    fake_supabase.results[("cards", "select")] = []
+    fake_store.results[("sessions", "select")] = [active_session_response()]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1"}]
+    fake_store.results[("cards", "select")] = []
 
     leak = '<tool_code>show_panel(title="Carta", markdown="hola")</tool_code>'
     leak2 = "<tool_code>hide_panel()</tool_code>"
@@ -435,14 +434,14 @@ async def test_chat_hide_panel_leak_hides_the_panel(client, monkeypatch, fake_su
 
 @pytest.mark.asyncio
 async def test_chat_routes_onboarding_sessions_to_the_onboarding_agent(
-    client, fake_supabase, monkeypatch
+    client, fake_store, monkeypatch
 ):
     """A session with kind='onboarding' streams through the onboarding agent's
     script; no cards or panel data reach its deps."""
-    fake_supabase.results[("sessions", "select")] = [
+    fake_store.results[("sessions", "select")] = [
         active_session_response(kind="onboarding", id="sess-onb")
     ]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
     captured: dict[str, Any] = {}
 
     class CapturingOnboarding(FakeTutorAgent):
@@ -469,14 +468,14 @@ async def test_chat_routes_onboarding_sessions_to_the_onboarding_agent(
 
 
 @pytest.mark.asyncio
-async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypatch, fake_supabase):
+async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypatch, fake_store):
     """The onboarding agent's onboarding_complete event (its finish tool) streams
     through and finalizes onboarding server-side: onboarded_at stamped, the
     guided session closed."""
-    fake_supabase.results[("sessions", "select")] = [
+    fake_store.results[("sessions", "select")] = [
         active_session_response(kind="onboarding", id="sess-onb")
     ]
-    fake_supabase.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
+    fake_store.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
     class FinishingOnboarding(FakeTutorAgent):
         @contextlib.asynccontextmanager
@@ -495,12 +494,12 @@ async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypa
     kinds = [event["kind"] for event in sse_events(response.text) if event["type"] == "event"]
     assert kinds == ["onboarding_complete"]
     # onboarded_at stamped (the per-language stamp + pointer ride along)...
-    profile_updates = fake_supabase.updated_rows("profiles")
+    profile_updates = fake_store.updated_rows("profiles")
     assert len(profile_updates) == 1
     assert profile_updates[0]["filters"] == {"id": "user-1"}
     assert profile_updates[0]["values"]["onboarded_at"]
     assert profile_updates[0]["values"]["target_language"] == "es"
-    upserts = fake_supabase.upserted_rows("user_languages")
+    upserts = fake_store.upserted_rows("user_languages")
     assert upserts == [
         {
             "user_id": "user-1",
@@ -509,8 +508,8 @@ async def test_onboarding_conclusion_event_finalizes_onboarding(client, monkeypa
         }
     ]
     # ...and the guided session closed.
-    session_updates = fake_supabase.updated_rows("sessions")
+    session_updates = fake_store.updated_rows("sessions")
     assert any(update["values"].get("status") == "completed" for update in session_updates)
     # The event row itself is persisted for the replay walk.
-    payloads = [row.get("payload") for row in fake_supabase.inserted_rows("transcripts")]
+    payloads = [row.get("payload") for row in fake_store.inserted_rows("transcripts")]
     assert {"kind": "onboarding_complete", "data": {}} in payloads

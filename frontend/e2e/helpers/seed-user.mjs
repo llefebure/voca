@@ -1,98 +1,90 @@
 /**
- * Seeds the dev/E2E test user into the local Supabase stack: creates the auth
- * user, re-asserts its known password and confirmed email, and ensures
- * `profiles` / `user_languages` rows exist, so the login always works and the
- * signed-in smoke tests render a populated dashboard. Used by the E2E setup
- * (auth.setup.mjs) and by `uv run task dev` via scripts/ensure-dev-user.mjs,
- * using the service-role key.
+ * Seeds the dev/E2E test user into the linked Neon branch: creates the auth
+ * user through Managed Better Auth (or re-signs-in when it already exists),
+ * then stamps the onboarding state (`profiles.onboarded_at` + `target_language`,
+ * `user_languages.onboarded_at`/`last_practiced_at`) through the Data API as
+ * that very user — the same writes the RLS policies allow the browser, so no
+ * service key is needed. Used by the E2E setup (auth.setup.mjs) and by
+ * `uv run task dev` via scripts/ensure-dev-user.mjs.
  *
- * The seeder's keys are supplied by the `test:e2e` task (its dotenv loads the
- * untracked `src/voca/.env`; nothing secret is committed). That task is the
- * canonical — and only — supported way to run this suite; invoking `npx
- * playwright test` directly has no such env and fails fast below.
+ * Env comes from the task's dotenv (src/voca/.env): NEON_URL (the
+ * `@neon/neon-js/supabase` base URL, worktree_env.py-written per branch).
+ *
+ * Profile rows exist before this runs: the schema's on_auth_user_created
+ * trigger inserts one when Better Auth creates the user, so this script only
+ * updates the pointer + stamps.
  */
 
-export const TEST_EMAIL = 'e2e-test@voca.local'
-export const TEST_PASSWORD = 'voca-e2e-password-1'
+const TEST_EMAIL = process.env.SEED_EMAIL ?? 'test@test.com'
+const TEST_PASSWORD = process.env.SEED_PASSWORD ?? 'testtest'
+const TEST_LANGUAGE = process.env.SEED_LANGUAGE ?? 'es'
 
-function loadConfig() {
-  // Supplied by the test:e2e task's dotenv (src/voca/.env). Direct
-  // `npx playwright test` invocations have no seeding env — run the suite
-  // with `uv run task test:e2e` instead.
-  const url = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321').replace(/\/$/, '')
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!serviceKey) {
+async function loadConfig() {
+  const neonUrl = process.env.NEON_URL
+  if (!neonUrl) {
     throw new Error(
-      'E2E seeding has no SUPABASE_SERVICE_ROLE_KEY. Run the suite via its canonical path: `uv run task test:e2e` (the task exports the keys from src/voca/.env). Also check the stack is up: `uv run task dev`.',
+      'Seeding has no NEON_URL. Run via `uv run task ensure-dev-user` / `dev` ' +
+        '(the task exports src/voca/.env; run `uv run task env:sync` first).',
     )
   }
-  return { url, serviceKey }
+  const { createClient } = await import('@neon/neon-js/supabase')
+  return createClient(neonUrl)
 }
 
 export async function ensureUser() {
-  const { url, serviceKey } = loadConfig()
-  const serviceHeaders = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    'Content-Type': 'application/json',
-  }
+  const client = await loadConfig()
 
-  // Create the user; 422 just means it already exists.
-  let userId
-  const created = await fetch(`${url}/auth/v1/admin/users`, {
-    method: 'POST',
-    headers: serviceHeaders,
-    body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, email_confirm: true }),
+  // Create the user; an existing account resolves through sign-in below.
+  const { error: signUpError } = await client.auth.signUp({
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD,
   })
-  if (created.ok) {
-    userId = (await created.json()).id
-  } else if (created.status === 422) {
-    const list = await fetch(`${url}/auth/v1/admin/users?per_page=100`, {
-      headers: serviceHeaders,
+  if (signUpError) {
+    // Re-assert the known password works — even when the account pre-existed
+    // with different credentials (e.g. a re-seed of a branch).
+    const { error: signInError } = await client.auth.signInWithPassword({
+      email: TEST_EMAIL,
+      password: TEST_PASSWORD,
     })
-    const { users } = await list.json()
-    userId = (users ?? []).find((user) => user.email === TEST_EMAIL)?.id
-  } else {
-    throw new Error(`Could not seed the E2E user: ${created.status} ${await created.text()}`)
+    if (signInError) {
+      throw new Error(`Could not seed the test user: ${signUpError.message}`)
+    }
   }
-  if (!userId) throw new Error(`Seeded user ${TEST_EMAIL} not found after create attempt`)
 
-  // Re-assert the known password and confirmed email, so the login always
-  // works — even when the account pre-existed with different credentials.
-  const updated = await fetch(`${url}/auth/v1/admin/users/${userId}`, {
-    method: 'PUT',
-    headers: serviceHeaders,
-    body: JSON.stringify({ password: TEST_PASSWORD, email_confirm: true }),
-  })
-  if (!updated.ok) throw new Error(`Could not re-assert the seeded user's password: ${updated.status} ${await updated.text()}`)
+  const {
+    data: { session },
+    error: sessionError,
+  } = await client.auth.getSession()
+  if (sessionError || !session?.user?.id) {
+    throw new Error(`No session for the seeded user: ${sessionError?.message ?? 'none'}`)
+  }
 
-  // profiles row (target-language pointer + the onboarding stamp so the seeded
-  // user skips the guided onboarding and lands directly in the normal chat) —
-  // upsert so re-seeds are harmless.
-  const profile = await fetch(`${url}/rest/v1/profiles`, {
-    method: 'POST',
-    headers: { ...serviceHeaders, Prefer: 'resolution=merge-duplicates' },
-    body: JSON.stringify({
-      id: userId,
-      target_language: 'es',
-      onboarded_at: new Date().toISOString(),
-    }),
-  })
-  if (!profile.ok) throw new Error(`Could not upsert the E2E profile: ${profile.status} ${await profile.text()}`)
+  // Stamp onboarded state as the user itself: profiles row (created by the
+  // on_auth_user_created trigger) gets the onboarding timestamp + pointer,
+  // and the per-language row gets its onboarding + practice stamps.
+  const now = new Date().toISOString()
+  const profile = await client
+    .from('profiles')
+    .update({ onboarded_at: now, target_language: TEST_LANGUAGE })
+    .eq('id', session.user.id)
+  if (profile.error) {
+    throw new Error(`Could not stamp the seeded user's profile: ${profile.error.message}`)
+  }
 
-  // One practiced-language row so the language switcher has something to show
-  // (learner context lives per language in user_languages).
-  const languageRow = await fetch(
-    `${url}/rest/v1/user_languages`,
+  const languageRow = await client.from('user_languages').upsert(
     {
-      method: 'POST',
-      headers: { ...serviceHeaders, Prefer: 'resolution=merge-duplicates,on_conflict=user_id,language' },
-      body: JSON.stringify({ user_id: userId, language: 'es' }),
+      user_id: session.user.id,
+      language: TEST_LANGUAGE,
+      onboarded_at: now,
+      last_practiced_at: now,
     },
+    { onConflict: 'user_id,language' },
   )
-  if (!languageRow.ok) {
-    throw new Error(`Could not upsert the E2E user_languages row: ${languageRow.status} ${await languageRow.text()}`)
+  if (languageRow.error) {
+    throw new Error(`Could not upsert the seeded user_languages row: ${languageRow.error.message}`)
   }
 
-  return userId
+  return session.user.id
 }
+
+export { TEST_EMAIL, TEST_PASSWORD }

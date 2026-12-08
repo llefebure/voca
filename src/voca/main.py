@@ -17,9 +17,9 @@ variables exported in the environment already.
 import asyncio
 import json
 import logging
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,11 +27,10 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from postgrest.exceptions import APIError
+from jwt import InvalidTokenError
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
-from supabase_auth.errors import AuthRetryableError
 
 from voca.agents.onboarding_agent import (
     ONBOARDING_LEAK_TOOLS,
@@ -48,6 +47,8 @@ from voca.agents.tutor_agent import (
     parse_tool_leak,
     tutor_agent,
 )
+from voca.services import store
+from voca.services.auth import TransientAuthError, verify_token
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
@@ -57,13 +58,16 @@ from voca.services.srs import (
     next_review,
     review_card_state,
 )
-from voca.services.supabase_client import supabase
+from voca.services.store import SingleRowError
 from voca.services.telemetry import configure_telemetry
 from voca.settings import get_settings
 
 # The auth-service verification is retried this many times on transient
 # failures (see get_current_user for why the final answer is 503, not 401).
 AUTH_VERIFY_ATTEMPTS = 3
+
+# Indirection so tests can elide the backoff sleeps (`_stub_auth`).
+_backoff_sleep = asyncio.sleep
 
 # How much of the streamed tail may still be forming a leaked tool call
 # (`<tool_code>` head, `call:<name>`): hidden until it resolves into a span.
@@ -103,53 +107,64 @@ app.add_middleware(
 # --- Auth ---------------------------------------------------------------------------
 
 
-def get_current_user(authorization: str | None = Header(None)):
-    """Resolve the Supabase JWT in the Authorization header to a user.
+@dataclass(frozen=True)
+class VerifiedUser:
+    """What `get_current_user` hands the endpoints: the Better Auth user id.
 
-    Transient auth-service failures raise AuthRetryableError ("timed out",
-    connection refused — e.g. the local auth container restarting): the token
-    itself is fine, so they are retried briefly and answered 503 (not 401)
-    once exhausted — the learner's message is retryable, not unauthorized.
-    A definitive rejection (invalid/expired token → AuthApiError) stays 401.
+    `id` is the JWT `sub` — every user-scoped table FKs to it. `email` comes
+    along when the token carries one (sessions always do).
+    """
+
+    id: str
+    email: str | None = None
+
+
+async def get_current_user(authorization: str | None = Header(None)):
+    """Resolve the Neon Auth JWT in the Authorization header to a user.
+
+    The Managed Better Auth token is verified locally against the branch JWKS
+    (`voca.services.auth`). Transient verification failures — the JWKS
+    endpoint momentarily unreachable ("connection refused") — leave the token
+    itself fine, so they are retried briefly and answered 503 (not 401) once
+    exhausted: the learner's message is retryable, not unauthorized. A
+    definitive rejection (invalid/expired token → InvalidTokenError) stays 401.
     """
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(status_code=401, detail="Authorization header missing")
-    last_retryable: AuthRetryableError | None = None
+    last_transient: TransientAuthError | None = None
     for attempt in range(AUTH_VERIFY_ATTEMPTS):
         if attempt:
-            time.sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
+            await asyncio.sleep(
+                0.5 * attempt
+            )  # backoff: 0.5s, 1s — brief churn blips clear in-place
         try:
-            user = supabase.auth.get_user(token)
-        except AuthRetryableError as exc:
-            last_retryable = exc
+            payload = verify_token(token)
+        except TransientAuthError as exc:
+            last_transient = exc
             continue
-        except Exception as exc:
+        except InvalidTokenError as exc:
             raise HTTPException(status_code=401, detail=f"Authentication failed: {exc}") from exc
-        if not user or not user.user:
+        user_id = payload.get("sub")
+        if not user_id or not isinstance(user_id, str):
             raise HTTPException(status_code=401, detail="Invalid token")
-        return user.user
+        return VerifiedUser(id=user_id, email=payload.get("email"))
     raise HTTPException(
         status_code=503,
         detail="The tutor's auth service is momentarily unreachable — please try again.",
-    ) from last_retryable
+    ) from last_transient
 
 
-# --- Small Supabase helpers -----------------------------------------------------------
+# --- Small store helpers -------------------------------------------------------------
 
 
-async def db(query):
-    """Run a (`supabase.table(...)...`) call off the event loop and return its result."""
-    return await asyncio.to_thread(query.execute)
-
-
-def fetch_profile_by(user_id: str) -> dict[str, Any]:
+async def fetch_profile_by(user_id: str) -> dict[str, Any]:
     """The user's profile row, or {} when it does not exist yet."""
-    res = supabase.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
+    res = await store.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
     return res.data or {}
 
 
-def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any]:
+async def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any]:
     """The user's profile as agent `user_profile` deps.
 
     `target_language` is pinned to `language` (None falls back to the profile's active
@@ -157,18 +172,18 @@ def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any
     happens to point. Learner details (interests, approximate level, aims) are not stored
     here — they are inferred from the conversation itself via the agents' memory notebook.
     """
-    profile = fetch_profile_by(user_id)
+    profile = await fetch_profile_by(user_id)
     effective_language = language or profile.get("target_language") or DEFAULT_LANGUAGE
     return {**profile, "target_language": effective_language}
 
 
-def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
+async def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
     """Cards due now (overdue or brand-new), optionally scoped to one language."""
     now = datetime.now(UTC).isoformat()
-    query = supabase.table("cards").select("*").eq("user_id", user_id)
+    query = store.table("cards").select("*").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
-    res = query.or_(f"next_review.lte.{now},next_review.is.null").execute()
+    res = await query.or_(f"next_review.lte.{now},next_review.is.null").execute()
     return res.data or []
 
 
@@ -180,26 +195,26 @@ def compact_cards(rows: list[dict[str, Any]]) -> list[dict[str, str | None]]:
     ]
 
 
-def fetch_recent_cards(
+async def fetch_recent_cards(
     user_id: str, language: str | None = None, limit: int = 300
 ) -> list[dict[str, Any]]:
     """The user's most recent cards for `language`, front/back only (read-only select)."""
-    query = supabase.table("cards").select("front, back").eq("user_id", user_id)
+    query = store.table("cards").select("front, back").eq("user_id", user_id)
     if language:
         query = query.eq("language", language)
-    res = query.order("created_at", desc=True).limit(limit).execute()
+    res = await query.order("created_at", desc=True).limit(limit).execute()
     return res.data or []
 
 
-def fetch_transcript(session_id: str, since: str | None = None) -> list[dict[str, Any]]:
+async def fetch_transcript(session_id: str, since: str | None = None) -> list[dict[str, Any]]:
     """A session's chat turns (plus payload-bearing event rows) oldest first.
 
     `since` (an ISO timestamp) keeps only rows at/after it. Chat turns stay
     `speaker`/`text`; system event rows keep their `payload` so restore can
     replay them.
     """
-    res = (
-        supabase.table("transcripts")
+    res = await (
+        store.table("transcripts")
         .select("speaker, text, payload, created_at")
         .eq("session_id", session_id)
         .order("created_at")
@@ -211,7 +226,7 @@ def fetch_transcript(session_id: str, since: str | None = None) -> list[dict[str
     return rows
 
 
-def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
+async def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
     """The panel currently on the learner's screen, from the transcript's panel
     events (last `panel_shown`, minus superseding `panel_hidden`).
 
@@ -219,8 +234,8 @@ def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
     backend replays it so the tutor's prompt can carry the panel content and
     stop re-showing panels that are already visible.
     """
-    res = (
-        supabase.table("transcripts")
+    res = await (
+        store.table("transcripts")
         .select("payload")
         .eq("session_id", session_id)
         .order("created_at")
@@ -246,30 +261,28 @@ def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
 async def get_owned_session(session_id: str, user_id: str) -> dict[str, Any]:
     """A session row the user owns, raising 404 otherwise."""
     try:
-        res = await asyncio.to_thread(
-            lambda: (
-                supabase.table("sessions")
-                .select("*")
-                .eq("id", session_id)
-                .eq("user_id", user_id)
-                .single()
-                .execute()
-            )
+        res = await (
+            store.table("sessions")
+            .select("*")
+            .eq("id", session_id)
+            .eq("user_id", user_id)
+            .single()
+            .execute()
         )
-    except APIError:
+    except SingleRowError:
         raise HTTPException(status_code=404, detail="Session not found") from None
     if not res.data:
         raise HTTPException(status_code=404, detail="Session not found")
     return res.data
 
 
-def insert_transcript(
+async def insert_transcript(
     session_id: str, speaker: str, text: str, payload: dict[str, Any] | None = None
 ) -> None:
     row: dict[str, Any] = {"session_id": session_id, "speaker": speaker, "text": text}
     if payload is not None:
         row["payload"] = payload
-    supabase.table("transcripts").insert(row).execute()
+    await store.table("transcripts").insert(row).execute()
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -338,12 +351,13 @@ async def apply_fsrs_review(
     rating = VOCA_RATING_MAP.get(outcome)
     if rating is None:  # not_attempted or an unknown outcome label
         return
-    res = await db(
-        supabase.table("cards")
+    res = await (
+        store.table("cards")
         .select("fsrs_data")
         .eq("id", card_id)
         .eq("user_id", user_id)
         .maybe_single()
+        .execute()
     )
     if not res.data:
         return
@@ -351,8 +365,8 @@ async def apply_fsrs_review(
     now = when or datetime.now(UTC).isoformat()
     current_state = res.data.get("fsrs_data") or new_card_state()
     new_state, review_log = review_card_state(current_state, rating)
-    await db(
-        supabase.table("cards")
+    await (
+        store.table("cards")
         .update(
             {
                 "fsrs_data": new_state,
@@ -361,12 +375,14 @@ async def apply_fsrs_review(
             }
         )
         .eq("id", card_id)
+        .execute()
     )
     # Append the graded review to the log so progress metrics (positive recalls,
     # review activity over time) exist; fsrs_data keeps no counts. `session_id`
     # lets recaps show this session's per-card results.
-    await db(
-        supabase.table("card_reviews").insert(
+    await (
+        store.table("card_reviews")
+        .insert(
             {
                 "card_id": card_id,
                 "user_id": user_id,
@@ -375,6 +391,7 @@ async def apply_fsrs_review(
                 **review_log,
             }
         )
+        .execute()
     )
 
 
@@ -472,19 +489,17 @@ async def build_tutor_deps(
 
     async def record_event(kind: str, data: dict[str, Any]) -> None:
         try:
-            await asyncio.to_thread(
-                insert_transcript, session_id, "system", "", {"kind": kind, "data": data}
-            )
+            await insert_transcript(session_id, "system", "", {"kind": kind, "data": data})
         except Exception:
             logger.exception("event persistence failed")
 
     due_cards: list[dict[str, Any]] = []
     try:
-        due_cards = compact_cards(await asyncio.to_thread(fetch_due_cards, user_id, language))
+        due_cards = compact_cards(await fetch_due_cards(user_id, language))
     except Exception:
         logger.exception("due-card fetch failed")
     try:
-        current_panel = await asyncio.to_thread(fetch_current_panel, session_id)
+        current_panel = await fetch_current_panel(session_id)
     except Exception:
         logger.exception("current-panel fetch failed")
         current_panel = None
@@ -513,20 +528,22 @@ async def complete_onboarding(user_id: str, session_id: str, language: str) -> N
     (see plans/per-language-onboarding.md).
     """
     now = datetime.now(UTC).isoformat()
-    await db(
-        supabase.table("profiles")
+    await (
+        store.table("profiles")
         .update({"onboarded_at": now, "target_language": language})
         .eq("id", user_id)
+        .execute()
     )
-    await db(
-        supabase.table("user_languages").upsert(
-            {"user_id": user_id, "language": language, "onboarded_at": now}
-        )
+    await (
+        store.table("user_languages")
+        .upsert({"user_id": user_id, "language": language, "onboarded_at": now})
+        .execute()
     )
-    await db(
-        supabase.table("sessions")
+    await (
+        store.table("sessions")
         .update({"status": "completed", "end_time": now})
         .eq("id", session_id)
+        .execute()
     )
 
 
@@ -548,9 +565,7 @@ async def build_onboarding_deps(
             except Exception:
                 logger.exception("onboarding completion failed")
         try:
-            await asyncio.to_thread(
-                insert_transcript, session_id, "system", "", {"kind": kind, "data": data}
-            )
+            await insert_transcript(session_id, "system", "", {"kind": kind, "data": data})
         except Exception:
             logger.exception("event persistence failed")
 
@@ -663,7 +678,7 @@ async def tutor_frames(
         if producer is not None:
             producer.cancel()
         if full_response:
-            await asyncio.to_thread(insert_transcript, session_id, "tutor", full_response)
+            await insert_transcript(session_id, "tutor", full_response)
 
 
 def sse_stream(frames: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
@@ -701,10 +716,10 @@ async def list_sessions(
     """Paged session list, newest first; `total` is the full count behind the page."""
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
-    query = supabase.table("sessions").select("*", count="exact").eq("user_id", user.id)
+    query = store.table("sessions").select("*", count="exact").eq("user_id", user.id)
     if language:
         query = query.eq("language", language)
-    res = await db(query.order("created_at", desc=True).range(offset, offset + limit - 1))
+    res = await query.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
     return SessionListResponse(
         total=res.count or 0,
         sessions=[
@@ -724,16 +739,16 @@ async def list_sessions(
 
 @app.post("/sessions/start", response_model=SessionResponse)
 async def start_session(user=Depends(get_current_user)):
-    profile = await asyncio.to_thread(fetch_profile_by, user.id)
+    profile = await fetch_profile_by(user.id)
     language = (profile or {}).get("target_language") or DEFAULT_LANGUAGE
     # While onboarding is pending (onboarded_at NULL), every started session is
     # the guided onboarding conversation; its opener is written to the
     # transcript immediately so the learner reads/hears it before replying.
     kind = "onboarding" if not (profile or {}).get("onboarded_at") else "tutor"
-    res = await db(
-        supabase.table("sessions").insert(
-            {"user_id": user.id, "status": "active", "language": language, "kind": kind}
-        )
+    res = (
+        await store.table("sessions")
+        .insert({"user_id": user.id, "status": "active", "language": language, "kind": kind})
+        .execute()
     )
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create session")
@@ -742,16 +757,16 @@ async def start_session(user=Depends(get_current_user)):
     # Practice stamps "latest practiced" in two places: the user_languages row
     # (drives the practiced-languages dropdown ordering) and the profile pointer
     # (what the user lands on for their next login).
-    await db(
-        supabase.table("user_languages").upsert(
-            {"user_id": user.id, "language": language, "last_practiced_at": now}
-        )
+    await (
+        store.table("user_languages")
+        .upsert({"user_id": user.id, "language": language, "last_practiced_at": now})
+        .execute()
     )
-    await db(supabase.table("profiles").update({"target_language": language}).eq("id", user.id))
+    await store.table("profiles").update({"target_language": language}).eq("id", user.id).execute()
     greeting = None
     if kind == "onboarding":
         greeting = onboarding_greeting(language)
-        await asyncio.to_thread(insert_transcript, session["id"], "tutor", greeting)
+        await insert_transcript(session["id"], "tutor", greeting)
     return SessionResponse(
         session_id=session["id"],
         status=session["status"],
@@ -777,14 +792,15 @@ async def onboarding_start(
     requested_language = request.language if request is not None else None
     # Rejoin before creating: two calls (double-click, reload) share one session
     # — regardless of the body; the open conversation always wins.
-    res = await db(
-        supabase.table("sessions")
+    res = await (
+        store.table("sessions")
         .select("*")
         .eq("user_id", user.id)
         .eq("kind", "onboarding")
         .eq("status", "active")
         .order("created_at", desc=True)
         .limit(1)
+        .execute()
     )
     if res.data:
         session = res.data[0]
@@ -800,26 +816,26 @@ async def onboarding_start(
         raise HTTPException(status_code=400, detail="Choose a supported language")
     # One guided conversation per language: an onboarded language is never
     # re-onboarded (the picker never offers it; this is the API guard).
-    rows = await db(
-        supabase.table("user_languages")
+    rows = await (
+        store.table("user_languages")
         .select("onboarded_at")
         .eq("user_id", user.id)
         .eq("language", requested_language)
+        .execute()
     )
     if any((r or {}).get("onboarded_at") for r in (rows.data or [])):
-        raise HTTPException(
-            status_code=409, detail="That language is already onboarded"
-        )
+        raise HTTPException(status_code=409, detail="That language is already onboarded")
     # The pick stamps the language row; completion stamps onboarded_at and —
     # only then — moves the pointer, so an abandoned pick strands nobody.
     now = datetime.now(UTC).isoformat()
-    await db(
-        supabase.table("user_languages").upsert(
-            {"user_id": user.id, "language": requested_language, "last_practiced_at": now}
-        )
+    await (
+        store.table("user_languages")
+        .upsert({"user_id": user.id, "language": requested_language, "last_practiced_at": now})
+        .execute()
     )
-    created = await db(
-        supabase.table("sessions").insert(
+    created = (
+        await store.table("sessions")
+        .insert(
             {
                 "user_id": user.id,
                 "status": "active",
@@ -827,12 +843,13 @@ async def onboarding_start(
                 "kind": "onboarding",
             }
         )
+        .execute()
     )
     if not created.data:
         raise HTTPException(status_code=500, detail="Failed to create session")
     session = created.data[0]
     greeting = onboarding_greeting(requested_language)
-    await asyncio.to_thread(insert_transcript, session["id"], "tutor", greeting)
+    await insert_transcript(session["id"], "tutor", greeting)
     return OnboardingStartResponse(
         session_id=session["id"], language=requested_language, greeting=greeting
     )
@@ -856,19 +873,20 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         )
         return {"status": "session ended", "recap": None, "new_cards_count": 0}
 
-    transcript = await db(
-        supabase.table("transcripts")
+    transcript = await (
+        store.table("transcripts")
         .select("speaker, text, payload")
         .eq("session_id", session["id"])
         .order("created_at")
+        .execute()
     )
     language = session.get("language")
     # The analyst sees every due card: its FSRS rubric maps the whole transcript
     # (whatever the conversation touched — panel exercises, review weaving,
     # casual usage) to card statuses.
-    due_rows = await asyncio.to_thread(fetch_due_cards, user.id, language)
+    due_rows = await fetch_due_cards(user.id, language)
     due_cards = compact_cards(due_rows)
-    existing_cards = await asyncio.to_thread(fetch_recent_cards, user.id, language)
+    existing_cards = await fetch_recent_cards(user.id, language)
 
     result = await post_session_agent.run(
         "Analyze the session and generate cards and recap.",
@@ -889,15 +907,17 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     # before either writing rows or putting cards in the recap.
     new_cards = harvest_new_cards(analysis.new_cards, existing_cards)
 
-    await db(
-        supabase.table("sessions")
+    await (
+        store.table("sessions")
         .update({"status": "completed", "end_time": now})
         .eq("id", session["id"])
+        .execute()
     )
 
     if new_cards:
-        await db(
-            supabase.table("cards").insert(
+        await (
+            store.table("cards")
+            .insert(
                 [
                     {
                         "user_id": user.id,
@@ -913,6 +933,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
                     for card in new_cards
                 ]
             )
+            .execute()
         )
 
     for review in analysis.reviewed_cards:
@@ -946,7 +967,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         }
         if not any(item["front"] == entry["front"] for item in recap["reviewed_cards"]):
             recap["reviewed_cards"].append(entry)
-    await db(supabase.table("sessions").update({"recap": recap}).eq("id", session["id"]))
+    await store.table("sessions").update({"recap": recap}).eq("id", session["id"]).execute()
 
     return {
         "status": "session ended",
@@ -971,10 +992,10 @@ async def chat(request: ChatRequest, user=Depends(get_current_user)):
     if session["status"] != "active":
         raise HTTPException(status_code=409, detail="Session has already ended")
     language = session.get("language")
-    profile = await asyncio.to_thread(fetch_effective_profile, user.id, language)
+    profile = await fetch_effective_profile(user.id, language)
 
     # Record the user's turn before responding so a mid-stream failure cannot lose it.
-    await asyncio.to_thread(insert_transcript, session["id"], "user", request.message)
+    await insert_transcript(session["id"], "user", request.message)
 
     if session.get("kind") == "onboarding":
         deps = await build_onboarding_deps(

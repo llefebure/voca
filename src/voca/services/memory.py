@@ -1,17 +1,19 @@
 """Persistent per-learner memory for the tutor and post-session agents.
 
 A per-learner notebook (`MEMORY.md` plus longer topic files) lives in Postgres
-via pydantic-ai-harness's `Memory` capability on top of `PostgresMemoryStore` (asyncpg pool against the local Supabase Postgres).
-Scope is `namespace = {user_id}/{language}` with `agent_name='main'`, i.e.
-paths like `{user_id}/es/main/MEMORY.md` — one notebook per learner per
-language, shared by both agents. The tutor is READ-ONLY (`HIDE_WRITE_TOOLS`
+via pydantic-ai-harness's `Memory` capability on top of `PostgresMemoryStore`
+(an asyncpg pool against the Neon Lakebase Postgres branch). Scope is
+`namespace = {user_id}/{language}` with `agent_name='main'`, i.e. paths like
+`{user_id}/es/main/MEMORY.md` — one notebook per learner per language, shared
+by both agents. The tutor is READ-ONLY (`HIDE_WRITE_TOOLS`
 removes `write_memory`/`delete_memory` structurally); the analyst consolidates
 the session into the notebook at `/sessions/end` and is the only writer.
 
-The pool lives in module globals, owned by the FastAPI lifespan in `main.py`.
-Missing `SUPABASE_DB_URL` (or any startup failure) degrades memory to
-per-process (`InMemoryMemoryStore` per `resolve_memory_store` call) so agents
-keep working — offline tests and no-DB dev runs need no Postgres.
+The pool lives in `voca.services.store` (owned by the FastAPI lifespan);
+this module keeps only the resolved `PostgresMemoryStore`. A missing/unreachable
+DATABASE_URL degrades memory to per-process (`InMemoryMemoryStore` per
+`resolve_memory_store` call) so agents keep working — offline tests and
+no-DB dev runs need no Postgres.
 """
 
 import logging
@@ -19,75 +21,52 @@ import logging
 from pydantic_ai.capabilities import PrepareTools
 from pydantic_ai_harness.memory import InMemoryMemoryStore, MemoryStore, PostgresMemoryStore
 
+from voca.services import store
 from voca.services.languages import DEFAULT_LANGUAGE
-from voca.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 # The table (and its derived `{table}_operations` / `{table}_versions` /
-# `{table}_metadata` companions) pre-created by a proper supabase migration —
+# `{table}_metadata` companions) pre-created by a proper migration —
 # the store's runtime self-heal DDL is then a no-op. Asserted against the
 # migration by tests/test_memory.py (drift guard).
 MEMORY_TABLE = "agent_memory"
 
-# The tutor/analyst capabilities resolve the SQL connection from this var, read
-# once at lifespan startup via voca.settings (worktree_env.py writes it from the
-# stack's DB_URL). The name stays constant for the degraded-mode warning and tests.
-SUPABASE_DB_URL_ENV = "SUPABASE_DB_URL"
+# The tutor/analyst capabilities resolve the SQL connection from the data
+# layer's pool (opened once at lifespan startup). The name stays constant for
+# the degraded-mode warning and tests.
+DATABASE_URL_ENV = "DATABASE_URL"
 
-_pool = None  # asyncpg.Pool once the lifespan opened it
 _store: PostgresMemoryStore | None = None
 """The configured Postgres-backed store, or None (per-process fallback)."""
 
 
 async def startup_tutor_memory() -> None:
-    """Open the asyncpg pool + Postgres-backed memory store (lifespan startup).
+    """Open the data-layer pool + Postgres-backed memory store (lifespan startup).
 
     Missing/unreachable config never fails the app: memory degrades to the
     per-process fallback and agents keep working without it.
     """
-    global _pool, _store
-    db_url = get_settings().supabase_db_url
-    if not db_url:
-        logger.warning(
-            "%s is not set — agent memory degrades to per-process storage (no "
-            "persistence across restarts)",
-            SUPABASE_DB_URL_ENV,
-        )
-        return
+    global _store
+    _store = None
     try:
-        import asyncpg
-    except ImportError:  # pragma: no cover - asyncpg is a project dependency
-        logger.warning("asyncpg is not installed — agent memory disabled", exc_info=True)
-        return
-    try:
-        _pool = await asyncpg.create_pool(
-            db_url,
-            # The store's DDL/DML uses unqualified table names; pin the search
-            # path so supabase's extension schema (search_path ends with
-            # `extensions`) can never shadow the memory tables.
-            server_settings={"search_path": "public"},
-        )
+        await store.init_pool()
+        _store = PostgresMemoryStore(pool=store.pool(), table=MEMORY_TABLE)
     except Exception:
         logger.warning(
-            "agent memory pool startup failed — memory degrades to per-process storage",
+            "%s is not set or unreachable — agent memory degrades to per-process storage "
+            "(no persistence across restarts)",
+            DATABASE_URL_ENV,
             exc_info=True,
         )
         return
-    _store = PostgresMemoryStore(_pool, table=MEMORY_TABLE)
     logger.info("agent memory store ready (table=%s)", MEMORY_TABLE)
 
 
 async def shutdown_tutor_memory() -> None:
-    """Close the pool the startup opened (lifespan shutdown; caller owns it)."""
-    global _pool, _store
+    """Release the store; the lifespan closes the shared pool itself."""
+    global _store
     _store = None
-    pool, _pool = _pool, None
-    if pool is not None:
-        try:
-            await pool.close()
-        except Exception:  # noqa: BLE001 - shutdown must not fail the app
-            logger.exception("agent memory pool shutdown failed")
 
 
 def resolve_memory_store(ctx) -> MemoryStore:

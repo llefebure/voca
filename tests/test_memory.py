@@ -23,7 +23,6 @@ from voca.agents.post_session_agent import post_session_agent
 from voca.agents.tutor_agent import tutor_agent
 from voca.services import memory as memory_service
 from voca.services.languages import DEFAULT_LANGUAGE
-from voca.settings import get_settings
 
 ANALYST_RESULT = {
     "new_cards": [],
@@ -34,11 +33,11 @@ ANALYST_RESULT = {
 
 @pytest.fixture(autouse=True)
 def _reset_memory_globals():
-    """Keep the module's pool/store globals from leaking between tests."""
-    saved_pool, saved_store = memory_service._pool, memory_service._store
-    memory_service._pool, memory_service._store = None, None
+    """Keep the module's store global from leaking between tests."""
+    saved_store = memory_service._store
+    memory_service._store = None
     yield
-    memory_service._pool, memory_service._store = saved_pool, saved_store
+    memory_service._store = saved_store
 
 
 @contextmanager
@@ -102,21 +101,18 @@ async def test_resolve_memory_store_falls_back_to_a_fresh_in_process_store():
     assert first is not second
 
 
-async def test_startup_without_db_url_warns_and_degrades_to_per_process(caplog):
-    import os
+async def test_startup_with_unreachable_db_url_warns_and_degrades_to_per_process(
+    caplog, monkeypatch
+):
+    """An unreachable DATABASE_URL degrades memory to the per-process fallback."""
 
-    with pytest.MonkeyPatch.context() as patcher:
-        patcher.delenv(memory_service.SUPABASE_DB_URL_ENV, raising=False)
-        os.environ.pop(memory_service.SUPABASE_DB_URL_ENV, None)
-        # The settings module caches a construction: a worktree's real
-        # src/voca/.env may have carried SUPABASE_DB_URL into it at import —
-        # drop the cache so the pop above actually degrades the store.
-        get_settings.cache_clear()
-        await memory_service.startup_tutor_memory()
-    get_settings.cache_clear()
+    async def unreachable():
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr("voca.services.store.init_pool", unreachable)
+    await memory_service.startup_tutor_memory()
     assert memory_service._store is None
-    assert memory_service._pool is None
-    assert memory_service.SUPABASE_DB_URL_ENV in caplog.text
+    assert memory_service.DATABASE_URL_ENV in caplog.text
 
 
 async def test_configured_postgres_store_is_the_resolved_one():
@@ -183,19 +179,18 @@ class TestHideWriteTools:
 
 
 def memory_migrations() -> list[Path]:
-    paths = sorted(
-        (Path(__file__).resolve().parents[1] / "supabase" / "migrations").glob(
-            "*add_agent_memory.sql"
-        )
-    )
-    assert paths, "add_agent_memory migration missing"
+    """The Neon migrations carrying the agent-memory tables (the baseline)."""
+    paths = sorted((Path(__file__).resolve().parents[1] / "db" / "migrations").glob("*.sql"))
+    paths = [p for p in paths if "agent_memory" in p.read_text()]
+    assert paths, "the agent-memory baseline migration is missing"
     return paths
 
 
 class TestMigrationPrecreatesTheMemorySchema:
     """The store's runtime self-heal must be a no-op: the migration is the baseline."""
 
-    def test_exactly_one_migration(self):
+    def test_exactly_one_carrying_migration(self):
+        """The memory tables were folded into the Neon baseline (one file)."""
         assert len(memory_migrations()) == 1
 
     def test_store_table_name_matches_the_migration(self):
@@ -237,7 +232,6 @@ class TestMigrationPrecreatesTheMemorySchema:
         sql = memory_migrations()[0].read_text()
         for table in ("agent_memory", "agent_memory_operations", "agent_memory_metadata"):
             assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY" in sql
-        assert sql.count("ENABLE ROW LEVEL SECURITY") == 3
 
 
 # --- Behavioral round-trips (the real capability config, scripted model) ----------------

@@ -27,7 +27,7 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import Memory
 from pydantic_ai_harness.memory import InMemoryStore
 
-agent = Agent('test', capabilities=[Memory(InMemoryStore())])
+agent = Agent("test", capabilities=[Memory(InMemoryStore())])
 ```
 
 The first positional argument is the store; it defaults to `InMemoryStore()` (process lifetime
@@ -50,8 +50,8 @@ from pydantic_ai_harness import Memory
 from pydantic_ai_harness.memory import FileStore
 
 agent = Agent(
-    'test',
-    capabilities=[LocalWorkspace('.'), Memory(FileStore('.agent-memory'))],
+    "test",
+    capabilities=[LocalWorkspace("."), Memory(FileStore(".agent-memory"))],
 )
 ```
 
@@ -63,7 +63,7 @@ from pydantic_ai_harness.memory import PostgresMemoryStore
 
 
 async def build_memory() -> tuple[Memory[None], asyncpg.Pool]:
-    pool = await asyncpg.create_pool('postgres://localhost/app')
+    pool = await asyncpg.create_pool("postgres://localhost/app")
     return Memory(PostgresMemoryStore(pool)), pool  # close the pool on shutdown
 ```
 
@@ -99,7 +99,7 @@ class AppDeps:
 
 
 agent = Agent(
-    'test',
+    "test",
     deps_type=AppDeps,
     capabilities=[Memory(InMemoryStore(), namespace=lambda ctx: ctx.deps.user_id)],
 )
@@ -139,12 +139,10 @@ from pydantic_ai_harness.memory import InMemoryStore
 
 store = InMemoryStore()
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
-        Memory(store, heading='Your notes'),
-        Memory(
-            store, agent_name='org', heading='Org notes', id='org_memory'
-        ).prefix_tools('org'),
+        Memory(store, heading="Your notes"),
+        Memory(store, agent_name="org", heading="Org notes", id="org_memory").prefix_tools("org"),
     ],
 )
 ```
@@ -172,10 +170,10 @@ from pydantic_ai_harness.step_persistence import InMemoryStepStore
 
 store = InMemoryStepStore()
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
         StepPersistence(store=store),
-        ConversationSearch(SnapshotHistorySource(store), scope='conversation'),
+        ConversationSearch(SnapshotHistorySource(store), scope="conversation"),
         SlidingWindowCompaction(max_messages=80, keep_messages=40),
     ],
 )
@@ -220,8 +218,8 @@ from pydantic_ai.capabilities import LocalWorkspace
 from pydantic_ai_harness import Skills
 
 agent = Agent(
-    'test',
-    capabilities=[LocalWorkspace('.'), Skills('.agents/skills', include=['code-review'])],
+    "test",
+    capabilities=[LocalWorkspace("."), Skills(".agents/skills", include=["code-review"])],
 )
 ```
 
@@ -285,7 +283,7 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import PydanticAIDocs
 
-agent = Agent('test', capabilities=[PydanticAIDocs()])
+agent = Agent("test", capabilities=[PydanticAIDocs()])
 ```
 
 Parameters: `local_docs_path: Path | None = None`, `cache: bool = True` (memoize per run).

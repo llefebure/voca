@@ -51,8 +51,8 @@ from pydantic_ai import Agent
 from pydantic_ai_harness.github import GitHub
 
 agent = Agent(
-    'test',
-    capabilities=[GitHub(auth='ghp_example', read_only=True, toolsets=['repos', 'issues'])],
+    "test",
+    capabilities=[GitHub(auth="ghp_example", read_only=True, toolsets=["repos", "issues"])],
 )
 ```
 
@@ -85,7 +85,7 @@ def linear_token(ctx: RunContext[Deps]) -> str | None:
     return ctx.deps.linear_token
 
 
-agent = Agent('test', deps_type=Deps, capabilities=[Linear(auth=linear_token)])
+agent = Agent("test", deps_type=Deps, capabilities=[Linear(auth=linear_token)])
 ```
 
 Your app obtains, stores, and refreshes each user's token (for example, an OAuth "Connect" flow).
@@ -112,11 +112,11 @@ passing it as a toolset:
 
 ```python {test="skip" lint="skip"}
 def allowed(ctx: RunContext[None], tool: ToolDefinition) -> bool:
-    hints = (tool.metadata or {}).get('annotations') or {}
-    return hints.get('readOnlyHint') is True or tool.name in {'add_issue_comment'}
+    hints = (tool.metadata or {}).get("annotations") or {}
+    return hints.get("readOnlyHint") is True or tool.name in {"add_issue_comment"}
 
 
-agent = Agent('test', toolsets=[GitHub(auth='ghp_example').get_toolset().filtered(allowed)])
+agent = Agent("test", toolsets=[GitHub(auth="ghp_example").get_toolset().filtered(allowed)])
 ```
 
 ### Two of the same integration
@@ -133,10 +133,10 @@ from pydantic_ai.capabilities import PrefixTools
 from pydantic_ai_harness.github import GitHub
 
 agent = Agent(
-    'test',
+    "test",
     capabilities=[
-        PrefixTools(GitHub(id='github-work', auth='ghp_work'), prefix='work'),
-        PrefixTools(GitHub(id='github-oss', auth='ghp_oss'), prefix='oss'),
+        PrefixTools(GitHub(id="github-work", auth="ghp_work"), prefix="work"),
+        PrefixTools(GitHub(id="github-oss", auth="ghp_oss"), prefix="oss"),
     ],
 )
 ```
@@ -152,9 +152,9 @@ from pydantic_ai.messages import DeferredToolRequests
 
 from pydantic_ai_harness.slack import Slack
 
-slack = Slack(auth='xoxp-example')
+slack = Slack(auth="xoxp-example")
 agent = Agent(
-    'test',
+    "test",
     toolsets=[slack.get_toolset().approval_required()],
     output_type=[str, DeferredToolRequests],
 )
@@ -182,10 +182,10 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness.google_workspace import GoogleWorkspace
 
-workspace = GoogleWorkspace(['gmail', 'calendar'], auth='ya29.example', read_only=True)
-agent = Agent('test', capabilities=[workspace])
+workspace = GoogleWorkspace(["gmail", "calendar"], auth="ya29.example", read_only=True)
+agent = Agent("test", capabilities=[workspace])
 print(workspace.id)
-#> google-workspace-calendar-gmail
+# > google-workspace-calendar-gmail
 ```
 
 **LogfireMCP.** `url=LOGFIRE_EU_MCP_URL` for EU data, or a self-hosted MCP URL (import the constants
@@ -224,13 +224,13 @@ from pydantic_ai import Agent
 from pydantic_ai_harness import StackOne
 from pydantic_ai_harness.stackone import StackOneToolset
 
-hr = StackOne('hr-account', api_key='sk-example', actions=['*_list_*'])
+hr = StackOne("hr-account", api_key="sk-example", actions=["*_list_*"])
 writes = StackOneToolset(
-    account_id='hr-account', api_key='sk-example', actions=['workday_create_worker']
+    account_id="hr-account", api_key="sk-example", actions=["workday_create_worker"]
 ).approval_required()
-agent = Agent('test', capabilities=[hr], toolsets=[writes])
+agent = Agent("test", capabilities=[hr], toolsets=[writes])
 print(hr.id)
-#> stackone-hr-account
+# > stackone-hr-account
 ```
 
 ## Agent specs
@@ -253,7 +253,7 @@ from pydantic_ai import Agent
 
 from pydantic_ai_harness import Grain, StackOne
 
-agent = Agent.from_file('agent.yaml', custom_capability_types=[Grain, StackOne])
+agent = Agent.from_file("agent.yaml", custom_capability_types=[Grain, StackOne])
 ```
 
 A function `auth` and a custom `client` cannot come from a spec.

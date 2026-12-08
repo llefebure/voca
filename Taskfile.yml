@@ -1,8 +1,8 @@
 version: '3'
 
 # Per-worktree dev-server ports, optional: written by scripts/worktree_env.py
-# inside each agent worktree (stack mode); absent in the main checkout, where
-# the defaults apply. Missing dotenv files are fine (verified: task ignores).
+# (hosted-Neon mode) inside each agent worktree; absent in the main checkout,
+# where the defaults apply. Missing dotenv files are fine (verified: task ignores).
 dotenv: ['.worktree.env']
 
 vars:
@@ -10,15 +10,23 @@ vars:
   BACKEND_PORT: '{{.BACKEND_PORT | default "8000"}}'
 
 tasks:
-  supabase-start:
-    desc: 'Start the local Supabase stack (stack mode: per worktree/branch project)'
+  db:migrate:
+    desc: Apply db/migrations/*.sql to the linked Neon branch (ledger-backed; needs src/voca/.env env:sync'd)
+    dotenv: ['src/voca/.env']
     cmds:
-      - supabase start
+      - uv run python scripts/db_migrate.py
 
-  supabase-stop:
-    desc: Stop the local Supabase stack
+  dev-branch:reset:
+    desc: Rebuild the shared dev Neon branch from production (checkout --create, migrate, seed user, print connection info)
     cmds:
-      - supabase stop
+      - uv run python scripts/dev_branch.py reset
+
+  db:branch-remove:
+    desc: Delete the Neon branch recorded in .worktree.env (NEON_BRANCH) — run from inside a worktree
+    dotenv: ['.worktree.env']
+    cmds:
+      - test -n "$NEON_BRANCH" || { echo ".worktree.env has no NEON_BRANCH (hosted sync never ran)"; exit 1; }
+      - uv run python scripts/dev_branch.py remove "$NEON_BRANCH"
 
   stop-backend:
     desc: Stop the backend server
@@ -31,44 +39,18 @@ tasks:
       - lsof -ti:{{.FRONTEND_PORT}} | xargs kill -9 || echo "Frontend not running"
 
   stop-all:
-    desc: Stop all services (Supabase, Backend, Frontend)
+    desc: Stop backend and frontend dev servers (Neon is hosted — there is no local stack to stop)
     cmds:
-      - task supabase-stop
-      - task stop-backend
-      - task stop-frontend
-
-  supabase-migrate:
-    desc: Apply database migrations
-    cmds:
-      - supabase migration up
-
-  supabase-ready:
-    desc: Ensure Supabase is running and migrated
-    cmds:
-      - task supabase-start
-      - task env:sync
-      - task supabase-migrate
-
-  stack:list:
-    desc: 'List all local Supabase stacks (one per worktree/branch in stack mode)'
-    cmds:
-      - supabase stack list
-
-  stack:stop-all:
-    desc: 'Kill everything machine-wide: every managed Supabase stack (all branches/worktrees, incl. other checkouts), the legacy pre-stack-mode stack, and backend/frontend dev servers'
-    cmds:
-      - supabase stop --all --yes || true
-      - SUPABASE_EXPERIMENTAL_STACK=0 supabase stop --yes || true
       - task stop-backend
       - task stop-frontend
 
   env:sync:
-    desc: Regenerate src/voca/.env, frontend/.env.local, .worktree.env from this worktree's local stack (also runs on every dev start — stack mode assigns per-branch ports/keys, so a branch switch must re-sync before servers boot)
+    desc: Rewrite src/voca/.env, frontend/.env.local, .worktree.env from the linked Neon branch (checkout per git branch + env pull; runs on every dev start so branch switches re-sync before servers boot)
     cmds:
       - uv run python scripts/worktree_env.py sync
 
   migration:new:
-    desc: 'Create a migration file with the CLI-canonical name (never hand-type filenames). Usage: uv run task migration:new -- <name> — one snake_case token, e.g. add_card_reviews'
+    desc: 'Create a migration file with the project''s naming convention. Usage: uv run task migration:new -- <name> — one snake_case token, e.g. add_card_reviews'
     cmds:
       - uv run python scripts/new_migration.py {{.CLI_ARGS}}
 
@@ -87,22 +69,27 @@ tasks:
         cd ".worktrees/$NAME"
         uv sync
         (cd frontend && npm install)
-        # Starts this worktree's own Supabase stack (stack-mode identity is
-        # worktree path + branch) and writes its env files + ports.
+        # Checks out / creates this worktree's own Neon database branch (named
+        # after the git branch, TTL per neon.ts) and writes its env files.
         uv run python scripts/worktree_env.py sync
         echo "==> Worktree ready: cd .worktrees/$NAME && uv run task dev"
 
   worktree:remove:
-    desc: 'Stop the worktree stack and remove the dir. Usage: uv run task worktree:remove -- <short-name>'
+    desc: 'Remove the worktree dir; deletes its Neon database branch. Usage: uv run task worktree:remove -- <short-name>'
     cmds:
       - |
         set -e
         NAME="{{.CLI_ARGS | trim}}"
         test -n "$NAME" || { echo "usage: uv run task worktree:remove -- <short-name>"; exit 1; }
         test -d ".worktrees/$NAME" || { echo ".worktrees/$NAME does not exist"; exit 1; }
-        (cd ".worktrees/$NAME" && supabase stop) || echo "stack already stopped or missing"
+        if [ -f ".worktrees/$NAME/.worktree.env" ]; then
+          NEON_BRANCH="$(grep '^NEON_BRANCH=' ".worktrees/$NAME/.worktree.env" | cut -d= -f2 || true)"
+          if [ -n "$NEON_BRANCH" ]; then
+            uv run python scripts/dev_branch.py remove "$NEON_BRANCH" || echo "branch removal skipped"
+          fi
+        fi
         git worktree remove ".worktrees/$NAME" || git worktree remove --force ".worktrees/$NAME"
-        echo "==> Removed. Leftover stack data: 'supabase stack list' then 'supabase stack destroy --stack-id <id> --yes'"
+        echo "==> Removed worktree and its Neon branch (leftover branches: 'neon branches list')."
 
   frontend:
     desc: Start frontend development server
@@ -111,8 +98,8 @@ tasks:
 
   backend:
     desc: Start backend development server
-    # Backend env (supabase urls/keys, llm/logfire/cors vars) comes from
-    # src/voca/.env — provided here, never loaded by Python code
+    # Backend env (Neon DATABASE_URL/auth URLs, llm/logfire/cors vars) comes
+    # from src/voca/.env — provided here, never loaded by Python code
     # (voca/settings.py reads os.environ only). Missing files are ignored by
     # task, so a checkout that never ran env:sync fails fast with a clear
     # settings ValidationError naming the missing vars.
@@ -127,17 +114,16 @@ tasks:
       - backend
 
   ensure-dev-user:
-    desc: Ensure the always-working test login exists in the local Supabase stack
-    # Same dotenv mechanism as test:e2e: the seeder reads SUPABASE_URL +
-    # SUPABASE_SERVICE_ROLE_KEY (per-worktree values included in stack mode).
+    desc: Ensure the always-working test login exists on the linked Neon branch's auth
     dotenv: ['src/voca/.env']
     cmds:
       - node scripts/ensure-dev-user.mjs
 
   dev:
-    desc: Start everything (Supabase, Backend, Frontend) with one command
+    desc: Start everything (sync Neon env, migrate, seed test user, Backend + Frontend) with one command
     cmds:
-      - task supabase-ready
+      - task env:sync
+      - task db:migrate
       - task ensure-dev-user
       - task all
 
@@ -163,18 +149,20 @@ tasks:
       - task format
 
   test:
-    desc: Run the offline pytest suite (no Ollama or Supabase needed; integration tests excluded)
+    desc: Run the offline pytest suite (no Ollama or Neon needed; integration tests excluded)
     env:
-      SUPABASE_URL: https://dummy.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: dummy_key
+      DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
+      NEON_AUTH_JWKS_URL: https://dummy.auth.example/jwks
+      NEON_AUTH_BASE_URL: https://dummy.auth.example
     cmds:
       - uv run pytest {{.CLI_ARGS}}
 
   test:all:
     desc: Run every test, including live-LLM integration tests (needs Ollama running locally)
     env:
-      SUPABASE_URL: https://dummy.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: dummy_key
+      DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
+      NEON_AUTH_JWKS_URL: https://dummy.auth.example/jwks
+      NEON_AUTH_BASE_URL: https://dummy.auth.example
     cmds:
       - uv run pytest --override-ini="addopts=" {{.CLI_ARGS}}
 
@@ -189,7 +177,7 @@ tasks:
       - cd frontend && npm run lint
 
   test:frontend:
-    desc: Frontend unit/component tests (Vitest + RTL, offline, supabase mocked)
+    desc: Frontend unit/component tests (Vitest + RTL, offline, neon client mocked)
     cmds:
       - cd frontend && npm run test
 
