@@ -47,18 +47,28 @@ from voca.agents.tutor_agent import (
     parse_tool_leak,
     tutor_agent,
 )
-from voca.services import store
+from voca.db import engine
+from voca.db.cards import apply_fsrs_review, fetch_due_cards, fetch_recent_cards, insert_cards
+from voca.db.profiles import fetch_effective_profile, fetch_profile_by, set_target_language
+from voca.db.sessions import (
+    find_open_onboarding_session,
+    get_owned_session,
+    insert_session,
+    list_user_sessions,
+    mark_session_completed,
+    save_session_recap,
+)
+from voca.db.transcripts import fetch_current_panel, fetch_session_transcript, insert_transcript
+from voca.db.user_languages import (
+    complete_onboarding,
+    is_language_onboarded,
+    stamp_last_practiced,
+)
 from voca.services.auth import TransientAuthError, verify_token
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
-from voca.services.srs import (
-    VOCA_RATING_MAP,
-    new_card_state,
-    next_review,
-    review_card_state,
-)
-from voca.services.store import SingleRowError, ensure_profile
+from voca.services.srs import VOCA_RATING_MAP, new_card_state
 from voca.services.telemetry import configure_telemetry
 from voca.settings import get_settings
 
@@ -66,7 +76,7 @@ from voca.settings import get_settings
 # failures (see get_current_user for why the final answer is 503, not 401).
 AUTH_VERIFY_ATTEMPTS = 3
 
-# Indirection so tests can elide the backoff sleeps (`_stub_auth`).
+# Indirection so tests can elide the backoff sleeps (the auth-resilience tests).
 _backoff_sleep = asyncio.sleep
 
 # How much of the streamed tail may still be forming a leaked tool call
@@ -80,10 +90,18 @@ _LEAK_PASSTHROUGH_CAP = 4000
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Own the memory store's pool lifecycle (the agents resolve it per run)."""
+    """Own the data-layer pool + memory store lifecycle.
+
+    `startup_tutor_memory` opens the shared asyncpg pool (the db package and
+    the agents resolve it); the pool stays open for the whole app lifetime
+    and closes last.
+    """
     await startup_tutor_memory()
-    yield
-    await shutdown_tutor_memory()
+    try:
+        yield
+    finally:
+        await shutdown_tutor_memory()
+        await engine.close_pool()
 
 
 app = FastAPI(title="Voca Backend", lifespan=_lifespan)
@@ -119,6 +137,9 @@ class VerifiedUser:
     email: str | None = None
 
 
+    pass
+
+
 async def get_current_user(authorization: str | None = Header(None)):
     """Resolve the Neon Auth JWT in the Authorization header to a user.
 
@@ -135,9 +156,7 @@ async def get_current_user(authorization: str | None = Header(None)):
     last_transient: TransientAuthError | None = None
     for attempt in range(AUTH_VERIFY_ATTEMPTS):
         if attempt:
-            await asyncio.sleep(
-                0.5 * attempt
-            )  # backoff: 0.5s, 1s — brief churn blips clear in-place
+            await _backoff_sleep(0.5 * attempt)  # backoff: 0.5s, 1s — brief churn blips clear in-place
         try:
             payload = verify_token(token)
         except TransientAuthError as exc:
@@ -148,7 +167,9 @@ async def get_current_user(authorization: str | None = Header(None)):
         user_id = payload.get("sub")
         if not user_id or not isinstance(user_id, str):
             raise HTTPException(status_code=401, detail="Invalid token")
-        await ensure_profile(user_id)
+        # No trigger can attach to Neon's managed `neon_auth.user`, so the
+        # backend guarantees the FK anchor profile row at verification time.
+        await engine.ensure_profile(user_id)
         return VerifiedUser(id=user_id, email=payload.get("email"))
     raise HTTPException(
         status_code=503,
@@ -156,36 +177,7 @@ async def get_current_user(authorization: str | None = Header(None)):
     ) from last_transient
 
 
-# --- Small store helpers -------------------------------------------------------------
-
-
-async def fetch_profile_by(user_id: str) -> dict[str, Any]:
-    """The user's profile row, or {} when it does not exist yet."""
-    res = await store.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
-    return res.data or {}
-
-
-async def fetch_effective_profile(user_id: str, language: str | None) -> dict[str, Any]:
-    """The user's profile as agent `user_profile` deps.
-
-    `target_language` is pinned to `language` (None falls back to the profile's active
-    language) so agents always speak of the session's language, not wherever the profile
-    happens to point. Learner details (interests, approximate level, aims) are not stored
-    here — they are inferred from the conversation itself via the agents' memory notebook.
-    """
-    profile = await fetch_profile_by(user_id)
-    effective_language = language or profile.get("target_language") or DEFAULT_LANGUAGE
-    return {**profile, "target_language": effective_language}
-
-
-async def fetch_due_cards(user_id: str, language: str | None = None) -> list[dict[str, Any]]:
-    """Cards due now (overdue or brand-new), optionally scoped to one language."""
-    now = datetime.now(UTC).isoformat()
-    query = store.table("cards").select("*").eq("user_id", user_id)
-    if language:
-        query = query.eq("language", language)
-    res = await query.or_(f"next_review.lte.{now},next_review.is.null").execute()
-    return res.data or []
+# --- Small Supabase helpers -----------------------------------------------------------
 
 
 def compact_cards(rows: list[dict[str, Any]]) -> list[dict[str, str | None]]:
@@ -194,96 +186,6 @@ def compact_cards(rows: list[dict[str, Any]]) -> list[dict[str, str | None]]:
         {"id": row.get("id"), "front": row.get("front") or "", "back": row.get("back") or ""}
         for row in rows
     ]
-
-
-async def fetch_recent_cards(
-    user_id: str, language: str | None = None, limit: int = 300
-) -> list[dict[str, Any]]:
-    """The user's most recent cards for `language`, front/back only (read-only select)."""
-    query = store.table("cards").select("front, back").eq("user_id", user_id)
-    if language:
-        query = query.eq("language", language)
-    res = await query.order("created_at", desc=True).limit(limit).execute()
-    return res.data or []
-
-
-async def fetch_transcript(session_id: str, since: str | None = None) -> list[dict[str, Any]]:
-    """A session's chat turns (plus payload-bearing event rows) oldest first.
-
-    `since` (an ISO timestamp) keeps only rows at/after it. Chat turns stay
-    `speaker`/`text`; system event rows keep their `payload` so restore can
-    replay them.
-    """
-    res = await (
-        store.table("transcripts")
-        .select("speaker, text, payload, created_at")
-        .eq("session_id", session_id)
-        .order("created_at")
-        .execute()
-    )
-    rows = res.data or []
-    if since is not None:
-        rows = [row for row in rows if (row.get("created_at") or "") >= since]
-    return rows
-
-
-async def fetch_current_panel(session_id: str) -> dict[str, Any] | None:
-    """The panel currently on the learner's screen, from the transcript's panel
-    events (last `panel_shown`, minus superseding `panel_hidden`).
-
-    This is the same walk the UI performs over the persisted payloads; the
-    backend replays it so the tutor's prompt can carry the panel content and
-    stop re-showing panels that are already visible.
-    """
-    res = await (
-        store.table("transcripts")
-        .select("payload")
-        .eq("session_id", session_id)
-        .order("created_at")
-        .execute()
-    )
-    current: dict[str, Any] | None = None
-    for row in res.data or []:
-        payload = row.get("payload") or {}
-        if not payload:
-            continue
-        kind = payload.get("kind")
-        if kind == "panel_shown":
-            panel = (payload.get("data") or {}).get("panel")
-            if isinstance(panel, dict) and panel.get("markdown"):
-                current = panel
-        elif kind == "panel_hidden" and current is not None:
-            hidden_id = payload.get("data", {}).get("panel_id") or ""
-            if not hidden_id or hidden_id == current.get("id"):
-                current = None
-    return current
-
-
-async def get_owned_session(session_id: str, user_id: str) -> dict[str, Any]:
-    """A session row the user owns, raising 404 otherwise."""
-    try:
-        res = await (
-            store.table("sessions")
-            .select("*")
-            .eq("id", session_id)
-            .eq("user_id", user_id)
-            .single()
-            .execute()
-        )
-    except SingleRowError:
-        raise HTTPException(status_code=404, detail="Session not found") from None
-    if not res.data:
-        raise HTTPException(status_code=404, detail="Session not found")
-    return res.data
-
-
-async def insert_transcript(
-    session_id: str, speaker: str, text: str, payload: dict[str, Any] | None = None
-) -> None:
-    row: dict[str, Any] = {"session_id": session_id, "speaker": speaker, "text": text}
-    if payload is not None:
-        row["payload"] = payload
-    await store.table("transcripts").insert(row).execute()
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -335,65 +237,6 @@ def harvest_new_cards(
             seen.update(forms)
             kept.append(card)
     return kept[:MAX_NEW_CARDS]
-
-
-# --- FSRS ------------------------------------------------------------------------------
-
-
-async def apply_fsrs_review(
-    card_id: str,
-    user_id: str,
-    session_id: str,
-    language: str | None,
-    outcome: str,
-    when: str | None = None,
-) -> None:
-    """Record one card review: update FSRS state and append a `card_reviews` row."""
-    rating = VOCA_RATING_MAP.get(outcome)
-    if rating is None:  # not_attempted or an unknown outcome label
-        return
-    res = await (
-        store.table("cards")
-        .select("fsrs_data")
-        .eq("id", card_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    if not res.data:
-        return
-
-    now = when or datetime.now(UTC).isoformat()
-    current_state = res.data.get("fsrs_data") or new_card_state()
-    new_state, review_log = review_card_state(current_state, rating)
-    await (
-        store.table("cards")
-        .update(
-            {
-                "fsrs_data": new_state,
-                "next_review": next_review(new_state).isoformat(),
-                "last_review": now,
-            }
-        )
-        .eq("id", card_id)
-        .execute()
-    )
-    # Append the graded review to the log so progress metrics (positive recalls,
-    # review activity over time) exist; fsrs_data keeps no counts. `session_id`
-    # lets recaps show this session's per-card results.
-    await (
-        store.table("card_reviews")
-        .insert(
-            {
-                "card_id": card_id,
-                "user_id": user_id,
-                "session_id": session_id,
-                "language": language,
-                **review_log,
-            }
-        )
-        .execute()
-    )
 
 
 # --- Models ---------------------------------------------------------------------------
@@ -515,37 +358,6 @@ async def build_tutor_deps(
         "record_event": record_event,
     }
     return deps
-
-
-async def complete_onboarding(user_id: str, session_id: str, language: str) -> None:
-    """Stamp per-language onboarding, switch the pointer, close the session.
-
-    Called by the onboarding agent's `finish_onboarding` tool (via the record
-    event closure) and by /sessions/end when the learner bailed early — both
-    finalize onboarding, whichever ran first. Idempotent.
-
-    The pointer moves HERE, at completion — never at the pick — so an abandoned
-    pick can never strand the user on a language they never finished onboarding
-    (see plans/per-language-onboarding.md).
-    """
-    now = datetime.now(UTC).isoformat()
-    await (
-        store.table("profiles")
-        .update({"onboarded_at": now, "target_language": language})
-        .eq("id", user_id)
-        .execute()
-    )
-    await (
-        store.table("user_languages")
-        .upsert({"user_id": user_id, "language": language, "onboarded_at": now})
-        .execute()
-    )
-    await (
-        store.table("sessions")
-        .update({"status": "completed", "end_time": now})
-        .eq("id", session_id)
-        .execute()
-    )
 
 
 async def build_onboarding_deps(
@@ -717,12 +529,9 @@ async def list_sessions(
     """Paged session list, newest first; `total` is the full count behind the page."""
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
-    query = store.table("sessions").select("*", count="exact").eq("user_id", user.id)
-    if language:
-        query = query.eq("language", language)
-    res = await query.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
+    rows, total = await list_user_sessions(user.id, language, limit, offset)
     return SessionListResponse(
-        total=res.count or 0,
+        total=total,
         sessions=[
             SessionResponse(
                 session_id=session["id"],
@@ -733,7 +542,7 @@ async def list_sessions(
                 language=session.get("language"),
                 kind=session.get("kind"),
             )
-            for session in (res.data or [])
+            for session in rows
         ],
     )
 
@@ -746,24 +555,15 @@ async def start_session(user=Depends(get_current_user)):
     # the guided onboarding conversation; its opener is written to the
     # transcript immediately so the learner reads/hears it before replying.
     kind = "onboarding" if not (profile or {}).get("onboarded_at") else "tutor"
-    res = (
-        await store.table("sessions")
-        .insert({"user_id": user.id, "status": "active", "language": language, "kind": kind})
-        .execute()
-    )
-    if not res.data:
+    session = await insert_session(user.id, language, kind)
+    if session is None:
         raise HTTPException(status_code=500, detail="Failed to create session")
-    session = res.data[0]
     now = datetime.now(UTC).isoformat()
     # Practice stamps "latest practiced" in two places: the user_languages row
     # (drives the practiced-languages dropdown ordering) and the profile pointer
     # (what the user lands on for their next login).
-    await (
-        store.table("user_languages")
-        .upsert({"user_id": user.id, "language": language, "last_practiced_at": now})
-        .execute()
-    )
-    await store.table("profiles").update({"target_language": language}).eq("id", user.id).execute()
+    await stamp_last_practiced(user.id, language, now)
+    await set_target_language(user.id, language)
     greeting = None
     if kind == "onboarding":
         greeting = onboarding_greeting(language)
@@ -793,18 +593,8 @@ async def onboarding_start(
     requested_language = request.language if request is not None else None
     # Rejoin before creating: two calls (double-click, reload) share one session
     # — regardless of the body; the open conversation always wins.
-    res = await (
-        store.table("sessions")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("kind", "onboarding")
-        .eq("status", "active")
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-    if res.data:
-        session = res.data[0]
+    session = await find_open_onboarding_session(user.id)
+    if session is not None:
         return OnboardingStartResponse(
             session_id=session["id"],
             language=session.get("language") or DEFAULT_LANGUAGE,
@@ -817,38 +607,15 @@ async def onboarding_start(
         raise HTTPException(status_code=400, detail="Choose a supported language")
     # One guided conversation per language: an onboarded language is never
     # re-onboarded (the picker never offers it; this is the API guard).
-    rows = await (
-        store.table("user_languages")
-        .select("onboarded_at")
-        .eq("user_id", user.id)
-        .eq("language", requested_language)
-        .execute()
-    )
-    if any((r or {}).get("onboarded_at") for r in (rows.data or [])):
+    if await is_language_onboarded(user.id, requested_language):
         raise HTTPException(status_code=409, detail="That language is already onboarded")
     # The pick stamps the language row; completion stamps onboarded_at and —
     # only then — moves the pointer, so an abandoned pick strands nobody.
     now = datetime.now(UTC).isoformat()
-    await (
-        store.table("user_languages")
-        .upsert({"user_id": user.id, "language": requested_language, "last_practiced_at": now})
-        .execute()
-    )
-    created = (
-        await store.table("sessions")
-        .insert(
-            {
-                "user_id": user.id,
-                "status": "active",
-                "language": requested_language,
-                "kind": "onboarding",
-            }
-        )
-        .execute()
-    )
-    if not created.data:
+    await stamp_last_practiced(user.id, requested_language, now)
+    session = await insert_session(user.id, requested_language, kind="onboarding")
+    if session is None:
         raise HTTPException(status_code=500, detail="Failed to create session")
-    session = created.data[0]
     greeting = onboarding_greeting(requested_language)
     await insert_transcript(session["id"], "tutor", greeting)
     return OnboardingStartResponse(
@@ -858,7 +625,12 @@ async def onboarding_start(
 
 @app.post("/sessions/end")
 async def end_session(request: SessionActionRequest, user=Depends(get_current_user)):
-    """Mark the session completed and run the post-session analyst."""
+    """Mark the session completed and run the post-session analyst.
+
+    Write ordering and failure modes are the documented autocommit contract
+    in `src/voca/db/AGENTS.md`: the analyst runs before the status flip; after it,
+    this endpoint 409s instead of re-running anything.
+    """
     session = await get_owned_session(request.session_id, user.id)
     if session["status"] != "active":
         raise HTTPException(status_code=409, detail="Session has already ended")
@@ -874,13 +646,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         )
         return {"status": "session ended", "recap": None, "new_cards_count": 0}
 
-    transcript = await (
-        store.table("transcripts")
-        .select("speaker, text, payload")
-        .eq("session_id", session["id"])
-        .order("created_at")
-        .execute()
-    )
+    transcript = await fetch_session_transcript(session["id"])
     language = session.get("language")
     # The analyst sees every due card: its FSRS rubric maps the whole transcript
     # (whatever the conversation touched — panel exercises, review weaving,
@@ -894,7 +660,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         deps={
             "user_id": user.id,
             "session_id": session["id"],
-            "transcript": transcript.data or [],
+            "transcript": transcript,
             "due_cards": due_cards,
             "existing_cards": existing_cards,
             "target_language": language,
@@ -908,33 +674,24 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     # before either writing rows or putting cards in the recap.
     new_cards = harvest_new_cards(analysis.new_cards, existing_cards)
 
-    await (
-        store.table("sessions")
-        .update({"status": "completed", "end_time": now})
-        .eq("id", session["id"])
-        .execute()
-    )
+    await mark_session_completed(session["id"], now)
 
     if new_cards:
-        await (
-            store.table("cards")
-            .insert(
-                [
-                    {
-                        "user_id": user.id,
-                        "type": card.type,
-                        "front": card.front,
-                        "back": card.back,
-                        "source_sentence": card.source_sentence,
-                        # The card belongs to the session's language.
-                        "language": language,
-                        "fsrs_data": new_card_state(),
-                        "next_review": now,  # new cards are due immediately
-                    }
-                    for card in new_cards
-                ]
-            )
-            .execute()
+        await insert_cards(
+            [
+                {
+                    "user_id": user.id,
+                    "type": card.type,
+                    "front": card.front,
+                    "back": card.back,
+                    "source_sentence": card.source_sentence,
+                    # The card belongs to the session's language.
+                    "language": language,
+                    "fsrs_data": new_card_state(),
+                    "next_review": now,  # new cards are due immediately
+                }
+                for card in new_cards
+            ]
         )
 
     for review in analysis.reviewed_cards:
@@ -945,7 +702,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
     # agent-invented "time spoken" (removed from the recap model).
     recap["user_word_count"] = sum(
         len((message.get("text") or "").split())
-        for message in (transcript.data or [])
+        for message in transcript
         if message.get("speaker") == "user"
     )
     # Always present so the recap page can render review material without
@@ -968,7 +725,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
         }
         if not any(item["front"] == entry["front"] for item in recap["reviewed_cards"]):
             recap["reviewed_cards"].append(entry)
-    await store.table("sessions").update({"recap": recap}).eq("id", session["id"]).execute()
+    await save_session_recap(session["id"], recap)
 
     return {
         "status": "session ended",

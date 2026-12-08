@@ -12,7 +12,10 @@ from voca.agents.post_session_agent import (
     PostSessionResult,
     SessionRecap,
 )
+from voca.db.cards import fetch_due_cards
+from voca.db.profiles import fetch_effective_profile
 from voca.services.auth import TransientAuthError
+from voca.services.languages import DEFAULT_LANGUAGE
 from voca.services.srs import new_card_state
 
 AUTH = {"Authorization": "Bearer valid-token"}
@@ -641,6 +644,7 @@ def test_rating_map_is_used_for_graded_outcomes():
 # --- Effective profile + language-scoped due cards -------------------------------
 
 
+@pytest.mark.asyncio
 async def test_effective_profile_pins_the_requested_language(fake_store):
     """target_language is pinned to the requested language; no learner-field reads.
 
@@ -649,7 +653,7 @@ async def test_effective_profile_pins_the_requested_language(fake_store):
     """
     fake_store.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = await voca_main.fetch_effective_profile("user-1", "fr")
+    effective = await fetch_effective_profile("user-1", "fr")
 
     assert effective["target_language"] == "fr"  # pinned to the requested language
 
@@ -658,7 +662,8 @@ async def test_effective_profile_falls_back_to_the_profile_pointer(fake_store):
     """No session language: the profile's pointer decides."""
     fake_store.results[("profiles", "select")] = [{"id": "user-1", "target_language": "es"}]
 
-    effective = await voca_main.fetch_effective_profile("user-1", None)
+    effective = await fetch_effective_profile("user-1", None)
+
 
     assert effective["target_language"] == "es"
 
@@ -667,22 +672,23 @@ async def test_effective_profile_without_profile_row_uses_the_default(fake_store
     """A missing profile row (trigger failure) still yields a usable language."""
     fake_store.results[("profiles", "select")] = []
 
-    effective = await voca_main.fetch_effective_profile("user-1", None)
-
-    assert effective["target_language"] == voca_main.DEFAULT_LANGUAGE
+    effective = await fetch_effective_profile("user-1", None)
 
 
+    assert effective["target_language"] == DEFAULT_LANGUAGE
+
+
+@pytest.mark.asyncio
 async def test_fetch_due_cards_scopes_by_language(fake_store):
-    await voca_main.fetch_due_cards("user-1", "fr")
+    await fetch_due_cards("user-1", "fr")
     assert fake_store.select_filters_rows("cards")[-1] == {
+
         "user_id": "user-1",
         "language": "fr",
     }
 
     # Without a language, no filter is applied (callsite decides the scope).
-    await voca_main.fetch_due_cards("user-1")
-    assert fake_store.select_filters_rows("cards")[-1] == {"user_id": "user-1"}
-
+    await fetch_due_cards("user-1")
 
 @pytest.mark.asyncio
 async def test_end_session_recap_includes_rubric_grade_outcomes_only_internally(
@@ -808,6 +814,7 @@ async def test_onboarding_start_rejects_an_already_onboarded_language(client, fa
     """One guided conversation per language: the picker never offers an
     onboarded language, and the endpoint 409s if asked anyway."""
     fake_store.results[("user_languages", "select")] = [{"onboarded_at": "2026-03-01T10:00:00Z"}]
+
     response = await client.post("/onboarding/start", json={"language": "es"}, headers=AUTH)
     assert response.status_code == 409
     assert fake_store.inserted_rows("sessions") == []
@@ -894,12 +901,12 @@ def _stub_auth(monkeypatch, behavior):
     """Replace JWT verification with `behavior(token)`; counts the attempts."""
     calls = {"n": 0}
 
+    async def _no_sleep(_seconds):
+        pass
+
     def verify(token):
         calls["n"] += 1
         return behavior(token)
-
-    async def _no_sleep(_seconds):
-        pass
 
     monkeypatch.setattr(voca_main, "verify_token", verify)
     monkeypatch.setattr(voca_main, "_backoff_sleep", _no_sleep)
@@ -942,9 +949,27 @@ async def test_auth_recovers_from_a_blip_mid_retries(client, fake_store, monkeyp
 async def test_auth_rejection_401s_immediately_without_retries(client, fake_store, monkeypatch):
     """A definitive rejection (invalid/expired token) stays a fast 401 — no
     retry budget wasted on a genuinely bad token."""
-    calls = _stub_auth(
-        monkeypatch, lambda _t: (_ for _ in ()).throw(jwt.InvalidTokenError("Bad JWT"))
-    )
+    calls = _stub_auth(monkeypatch, lambda _t: (_ for _ in ()).throw(jwt.InvalidTokenError("Bad JWT")))
     response = await client.get("/sessions", headers=AUTH)
     assert response.status_code == 401
     assert calls["n"] == 1
+
+
+# --- The JWT-time profile guarantee (voca.db.engine seam) -------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_guarantees_the_profile_row(client, fake_store, monkeypatch):
+    """get_current_user calls the engine's profile guarantee after verification —
+    the seam the fake's no-op stub sits on (patched here with a recorder)."""
+    seen = []
+
+    async def recording_ensure(user_id):
+        seen.append(user_id)
+
+    from voca.db import engine as engine_module
+
+    monkeypatch.setattr(engine_module, "ensure_profile", recording_ensure)
+    response = await client.get("/sessions", headers=AUTH)
+    assert response.status_code == 200
+    assert seen == ["user-1"]

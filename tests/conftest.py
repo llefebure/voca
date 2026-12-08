@@ -1,9 +1,10 @@
 """Shared test fixtures.
 
-Tests must run offline and deterministically: the Neon data layer
-(`voca.services.store`) is replaced with a small fluent fake, JWT verification
-is stubbed, and LLM-backed agent runs are avoided (TestModel overrides or
-stubbed `run` functions).
+Tests must run offline and deterministically: the `voca.db` engine is replaced
+with a small fluent fake (patched at the `voca.db.engine` seam, which every
+per-table db module resolves at call time), JWT verification is stubbed, and
+LLM-backed agent runs are avoided (TestModel overrides or stubbed `run`
+functions).
 """
 
 import os
@@ -29,7 +30,7 @@ class FakeResult:
 
 @dataclass
 class FakeStoreQuery:
-    """Fluent builder mirroring the supabase-py calls `voca` makes."""
+    """Fluent builder mirroring the Neon query calls `voca.db` makes."""
 
     client: FakeStore
     table: str
@@ -159,11 +160,13 @@ class FakeStore:
 
 @pytest.fixture
 def fake_store(monkeypatch):
-    """Replace the data layer used inside `voca.main` with the fake."""
-    from voca import main as voca_main
+    """Replace the data engine used inside `voca.db` with the fake."""
+    from voca.db import engine as db_engine
 
     client = FakeStore()
-    monkeypatch.setattr(voca_main, "store", client)
+    # Every voca.db module resolves `engine.table(...)` at call time; the fake
+    # is a drop-in for the fluent client (same `.table(...)` builder + auth-less).
+    monkeypatch.setattr(db_engine, "table", client.table)
     return client
 
 
@@ -182,6 +185,7 @@ def fake_auth(monkeypatch):
     from jwt import InvalidTokenError
 
     from voca import main as voca_main
+    from voca.db import engine as db_engine
 
     def fake_verify(token: str) -> dict[str, Any]:
         if token != VALID_TOKEN:
@@ -193,4 +197,4 @@ def fake_auth(monkeypatch):
     async def fake_ensure_profile(_user_id: str) -> None:
         pass
 
-    monkeypatch.setattr(voca_main, "ensure_profile", fake_ensure_profile)
+    monkeypatch.setattr(db_engine, "ensure_profile", fake_ensure_profile)

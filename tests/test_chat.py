@@ -114,7 +114,8 @@ async def test_chat_requires_auth(client):
 
 
 @pytest.mark.asyncio
-async def test_chat_rejects_invalid_token(client, monkeypatch, fake_store):
+async def test_chat_rejects_invalid_token(client, fake_store):
+    """The fixture-injected fake rejects unknown tokens; auth maps that to 401."""
     response = await client.post(
         "/chat",
         json={"message": "hola", "session_id": "sess-1"},
