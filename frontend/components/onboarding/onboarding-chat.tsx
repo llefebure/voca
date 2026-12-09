@@ -13,7 +13,7 @@ import {
 
 import { neon } from '@/lib/neon'
 import { languageName } from '@/lib/languages'
-import { BACKEND_URL } from '@/lib/api'
+import { API_BASE } from '@/lib/api'
 import type { ChatDataTypes } from '@/lib/panel-events'
 import { useSpeech } from '@/lib/use-speech'
 import { Markdown } from '@/components/markdown'
@@ -263,7 +263,7 @@ export function OnboardingChat({
     try {
       const { data } = await neon.auth.getSession()
       const session = data?.session ?? null
-      await fetch(`${BACKEND_URL}/sessions/end`, {
+      await fetch(`${API_BASE}/sessions/end`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session?.token}`,

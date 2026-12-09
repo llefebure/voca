@@ -49,6 +49,17 @@ Real LLM use needs an Ollama Cloud API key: put `OLLAMA_API_KEY` in the gitignor
 `src/voca/.env` once per checkout/worktree (`env:sync` preserves it on later runs). Offline tests
 and frontend work do not need it; `uv run task test:all` does.
 
+## Deploy
+
+`vercel.json` deploys one Vercel project with two services: the public Next.js `frontend` and
+the private FastAPI `backend`, connected by the frontend's `BACKEND_URL` service binding. The
+browser only calls the Next origin — `/api/backend/*` plus the chat/TTS route handlers — and the
+Next server forwards to FastAPI internally. Link the project, set the env vars listed in
+[`AGENTS.md`](AGENTS.md) (Development for `vercel dev`, plus Preview/Production), then
+deploy. With the project linked, `uv run task production:deploy` runs the production
+migrations, seeds the production TTS bucket, and deploys to Vercel production. Locally,
+`vercel dev` runs both services with the binding injected.
+
 ## Repo map
 
 ```text

@@ -17,6 +17,8 @@ The architecture principles (durable "why"s, reviewed in code review) live in [`
 uv run task dev          # env:sync (pin/pull the Neon branch) + db:migrate + ensure the test login, then backend (uvicorn, :8000) + frontend (next dev, :3000)
 uv run task env:sync     # neon checkout <git branch> + env pull into src/voca/.env, frontend/.env.local, .worktree.env (run inside any checkout; idempotent)
 uv run task db:migrate   # apply db/migrations/*.sql to the pinned Neon branch (ledger-backed, safe to re-run)
+uv run task production:migrate  # apply pending migrations to the production Neon branch (pin+restore)
+uv run task production:deploy   # full prod deploy: production:migrate + TTS bucket seed + vercel deploy --prod
 uv run task dev-branch:reset  # rebuild the shared dev Neon branch from production (checkout dev --create, migrate, seed, print info)
 uv run task backend      # backend only          uv run task frontend   # frontend only
 uv run task test         # pytest, fully offline/deterministic (mocked store + JWT verifier, pydantic-ai TestModel). No network, Ollama Cloud, or Neon needed.
@@ -46,14 +48,17 @@ src/voca/
 frontend/
   app/page.tsx       # chat (the main page): one conversation + canvas (split view while a panel
                      # shows; collapsed panel records in the thread); app/api/chat/route.ts proxies
-                     # /chat into AI-SDK data parts; app/api/tts-gate + app/api/tts-assets/[...key]
+                     # /chat into AI-SDK data parts; app/api/backend/[...path] is the allowlisted
+                     # browser→FastAPI proxy; app/api/tts-gate + app/api/tts-assets/[...key]
                      # (speech: session cookie minter + same-origin asset proxy)
   components/panel/  # panel canvas (split view), panel records — markdown rendering
   components/ui/     # shadcn base-nova primitives (Base UI); chat primitives: message, bubble, message-scroller
   lib/               # panel-events.ts (typed stream payloads + panel types),
                      # languages.ts (language map + per-language default voice),
                      # voice-file-ids.ts + phonon-tts.ts + tts-session.ts (browser speech),
-                     # api.ts, neon.ts (native Neon client), use-speech.ts
+                     # api.ts (browser base: /api/backend), backend-url.ts (server:
+                     # Vercel binding BACKEND_URL → NEXT_PUBLIC_BACKEND_URL → localhost),
+                     # neon.ts (native Neon client), use-speech.ts
 db/migrations/       # Neon schema (NNNN_name.sql, ledger in public.schema_migrations)
 neon.ts              # Neon infra-as-code: auth + dataApi + the tts-assets bucket on every
                      # branch, 7d TTL for new non-default branches
@@ -63,6 +68,35 @@ frontend/tests/      # Vitest + RTL suite (offline: neon client + backend fetch 
                      # frontend/e2e/ # Playwright browser smoke (auth.setup.mjs seeds the test user,
                      # smoke.spec.mjs visits each route and fails on uncaught page errors)
 ```
+
+## Deployment (Vercel Services)
+
+`vercel.json` deploys one project with two services: `frontend` (Next.js, the public catch-all
+rewrite) and `backend` (FastAPI, `app.py` → `src/voca/main.py`, **no public rewrite**). The
+frontend service declares the `BACKEND_URL` service binding; every server-side call to FastAPI
+(the `/api/chat`, `/api/tts-*`, and `/api/backend/[...path]` route handlers) resolves that binding
+through `frontend/lib/backend-url.ts`. The browser never calls FastAPI directly: `lib/api.ts`
+points at same-origin `/api/backend`, whose allowlist forwards the app's JSON endpoints. Do not
+set `BACKEND_URL` yourself — Vercel injects it at runtime in functions only.
+
+`vercel dev --local` runs both services with the binding; a linked `vercel dev` also pulls the
+project's Development env. The backend needs `DATABASE_URL`, `NEON_AUTH_JWKS_URL`,
+`NEON_AUTH_BASE_URL`, `NEON_DATA_API_URL`, `OLLAMA_API_KEY`, and the bucket `AWS_*` vars; the
+frontend needs `NEXT_PUBLIC_NEON_URL` (all set as Vercel project env, never committed).
+
+Two branch-scoped Neon settings are easy to miss on a new production branch:
+- **Auth trusted domains** — a fresh branch has none, so browser sign-in fails with
+  `Invalid origin`. Add each deployed origin: `neon neon-auth domain add
+  https://<deployment-domain> --branch production` (localhost ports are pre-approved).
+- **The TTS bucket** — objects are branch-scoped like the database. Provision with
+  `neon config apply --branch production --no-env-pull`, then seed that branch's
+  `voca-tts-assets` (pull its env with `neon env pull --branch production --file
+  .env.neon-scratch` and run `scripts/tts_assets.py` with that env; the scratch file
+  is gitignored).
+
+With the project linked and env vars/trusted domains configured, the repeatable
+production deploy is one command: `uv run task production:deploy` (migrations →
+idempotent TTS bucket seed → `vercel deploy --prod`).
 
 ## Conventions
 

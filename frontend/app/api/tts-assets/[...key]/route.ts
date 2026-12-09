@@ -1,4 +1,4 @@
-import { BACKEND_URL } from '@/lib/api'
+import { BACKEND_URL } from '@/lib/backend-url'
 
 // Same-origin streaming proxy for the browser-TTS checkpoint files: the
 // phonon-tts client fetches these exact URLs (they are its Cache API keys, so
