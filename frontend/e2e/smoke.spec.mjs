@@ -39,6 +39,21 @@ const isConsoleNoise = (text) => CONSOLE_NOISE.some((pattern) => pattern.test(te
 
 test.describe.configure({ mode: 'parallel' })
 
+test('the app is cross-origin isolated (COOP/COEP) — threaded wasm speech needs it', async ({
+  page,
+}) => {
+  const response = await page.goto('/', { waitUntil: 'load' })
+  expect(response.headers()['cross-origin-opener-policy']).toBe('same-origin')
+  expect(response.headers()['cross-origin-embedder-policy']).toBe('require-corp')
+
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible({
+    timeout: 15_000,
+  })
+  // The browser only reports isolation once the headers actually took effect
+  // (e.g. a shared cache serving a header-less page still false-fails here).
+  await page.waitForFunction('window.crossOriginIsolated === true', { timeout: 15_000 })
+})
+
 for (const [route, title] of ROUTES) {
   test(`route ${route} renders "${title}" without crashing`, async ({ page }) => {
     const pageErrors = []

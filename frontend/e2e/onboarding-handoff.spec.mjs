@@ -28,7 +28,11 @@ const STREAM = [
 ].join('\n\n')
 
 test('onboarding conclusion waits for the learner to click through', async ({ browser }) => {
-  const context = await browser.newContext()
+  // Truly fresh (the project's storage state must not apply): a signed-up
+  // fresh user is the contract under test — with the smoke project's
+  // signed-in state inherited into newContext(), neon-js keeps the seeded
+  // user's session after signUp and the language context never resets.
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } })
   const page = await context.newPage()
 
   try {
