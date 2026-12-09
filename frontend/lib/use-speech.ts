@@ -10,12 +10,10 @@ import { getVoicePref } from '@/lib/voice-pref'
 const MUTED_STORAGE_KEY = 'voca-tts-muted'
 
 /**
- * Gate → engine (cached after the first load) → lazy voice fetch → one
- * wait-then-play `synthWav`. A failed synth usually means the short-lived
- * `voca_tts` cookie expired mid-conversation: clear the gate memo, re-mint,
- * retry exactly once — the caller swallows anything still failing.
+ * The whole cookie-backed pipeline: gate → engine load (checkpoint stream,
+ * cached after the first) → lazy voice fetch → wait-then-play `synthWav`.
  */
-async function synthWavBlob(
+async function speakPipeline(
   language: LanguageCode | 'en',
   text: string,
   voice: string,
@@ -25,12 +23,29 @@ async function synthWavBlob(
   if (voice !== ttsFor(language).voice && !tts.voices.includes(voice)) {
     await tts.addVoice(voice, voiceUrl(voice))
   }
+  return tts.synthWav(text, { voice })
+}
+
+/**
+ * Any failure in the pipeline re-mints the cookie once and reruns all of it.
+ * The `voca_tts` cookie backs every request here — the gate fetch itself and
+ * the checkpoint/voice loads inside `getTts`/`addVoice` — and a short-lived
+ * cookie expires under an unchanged JWT while the gate memo keys on the
+ * token, so a retry must cover the ENGINE LOAD too (failed loads are evicted
+ * from the engine memo, so the fresh cookie reaches a brand-new load, not
+ * just a second `synthWav`). Clearing the gate memo makes the pipeline's own
+ * first call re-mint; the caller swallows anything still failing.
+ */
+async function synthWavBlob(
+  language: LanguageCode | 'en',
+  text: string,
+  voice: string,
+): Promise<Blob> {
   try {
-    return await tts.synthWav(text, { voice })
+    return await speakPipeline(language, text, voice)
   } catch {
     resetTtsSession()
-    await ensureTtsSession()
-    return tts.synthWav(text, { voice })
+    return speakPipeline(language, text, voice)
   }
 }
 
