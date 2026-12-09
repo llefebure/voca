@@ -80,6 +80,18 @@ export type VocaUIMessage = UIMessage<unknown, ChatDataTypes>
 
 type ChatStatus = 'submitted' | 'streaming' | 'ready' | 'error'
 
+/**
+ * One walked message part. `renderKey` is computed while walking so rendering
+ * never depends on array positions: text keys are message id + the ordinal of
+ * that text part within the message, so inserting a non-text part before text
+ * (or a greeting before the message) does not re-key existing bubbles.
+ */
+type WalkedEntry = {
+  message: VocaUIMessage
+  part: VocaUIMessage['parts'][number]
+  renderKey: string
+}
+
 export default function ChatPage() {
   // The `?session=` continue param is unwrapped inside <Suspense> so the route
   // prerenders a static shell (Next 16 cache-components validation).
@@ -227,17 +239,26 @@ function ChatView({
 
   /** Ordered walked entries (one per message part) + the panels shown so far. */
   const entries = React.useMemo(() => {
-    const walked: {
-      message: VocaUIMessage
-      messageIndex: number
-      partIndex: number
-      part: VocaUIMessage['parts'][number]
-    }[] = []
-    messages.forEach((message, messageIndex) => {
+    const walked: WalkedEntry[] = []
+    for (const message of messages) {
+      let textOrdinal = 0
       message.parts.forEach((part, partIndex) => {
-        walked.push({ message, messageIndex, partIndex, part })
+        // AI SDK text parts expose no public id, so identify them by message id
+        // plus their per-message text ordinal. Non-text parts carry an id.
+        let renderKey: string
+        if (part.type === 'text') {
+          renderKey = `${message.id}:text:${textOrdinal}`
+          textOrdinal += 1
+        } else {
+          const partId = 'id' in part && typeof part.id === 'string' ? part.id : null
+          renderKey =
+            partId !== null
+              ? `${message.id}:${part.type}:${partId}`
+              : `${message.id}:${part.type}:${partIndex}`
+        }
+        walked.push({ message, part, renderKey })
       })
-    })
+    }
     return walked
   }, [messages])
 
@@ -289,19 +310,19 @@ function ChatView({
   const hasPanels = panelWalk.panels.length > 0
 
   /** Renderable node for one walked part; null skips it (empty/absorbed parts). */
-  function renderEntry(entry: (typeof entries)[number]): React.ReactNode {
-    const { part, message, messageIndex, partIndex } = entry
+  function renderEntry(entry: WalkedEntry): React.ReactNode {
+    const { part, message, renderKey } = entry
     if (part.type === 'text') {
       const text = part.text
       if (!text.trim()) return null
       const isUser = message.role === 'user'
       return (
-        <React.Fragment key={`${messageIndex}-${partIndex}`}>
+        <React.Fragment key={renderKey}>
           <Bubble variant={isUser ? 'default' : 'muted'} align={isUser ? 'end' : 'start'}>
             <BubbleContent>{isUser ? text : <Markdown>{text}</Markdown>}</BubbleContent>
           </Bubble>
           {!isUser && (
-            <div className="flex w-full items-center gap-1 px-1 opacity-40 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+            <div className="flex w-full items-center gap-1 px-1 opacity-100">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -608,43 +629,40 @@ function ChatView({
           (tabs per artifact) and folds to a rail at the user's or the tutor's
           request. */}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {hasPanels ? (
-          <>
-            <div className="flex min-h-0 flex-1 flex-col px-8">
-              <MessageThread entries={entries} status={status} />
-            </div>
-            <div
-              className={cn(
-                'flex w-full shrink-0 flex-col border-t md:h-full md:border-t-0 md:border-l',
-                panelCollapsed ? 'w-11' : 'w-full md:w-[420px]',
-              )}
-            >
-              <PanelPane
-                panels={panelWalk.panels}
-                activeIndex={panelActiveIndex}
-                onSelect={(index) => setPanelPaneUi({ activeIndex: index })}
-                collapsed={panelCollapsed}
-                onToggleCollapse={() => setPanelPaneUi({ collapsed: !panelCollapsed })}
-              />
-            </div>
-          </>
-        ) : messages.length === 0 ? (
-          <div className="flex min-h-0 flex-1 flex-col px-8">
+        {/* One stable chat pane in every state (empty, ordinary chat, and
+            chat-with-panel): the panel is a conditional sibling, never a
+            different tree position for the thread. */}
+        <div className="flex min-h-0 flex-1 flex-col px-8">
+          {messages.length === 0 && !hasPanels ? (
             <Empty className="flex-1">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
-                <LanguagesIcon />
-              </EmptyMedia>
-              <EmptyTitle>Ready to practice?</EmptyTitle>
-              <EmptyDescription>
-                Start a conversation in {languageName(targetLanguage)}.
-              </EmptyDescription>
+                  <LanguagesIcon />
+                </EmptyMedia>
+                <EmptyTitle>Ready to practice?</EmptyTitle>
+                <EmptyDescription>
+                  Start a conversation in {languageName(targetLanguage)}.
+                </EmptyDescription>
               </EmptyHeader>
             </Empty>
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col px-8">
-            <MessageThread entries={entries} status={status} />
+          ) : (
+            <MessageThread entries={entries} status={status} renderEntry={renderEntry} />
+          )}
+        </div>
+        {hasPanels && (
+          <div
+            className={cn(
+              'flex w-full shrink-0 flex-col border-t md:h-full md:border-t-0 md:border-l',
+              panelCollapsed ? 'w-11' : 'w-full md:w-[420px]',
+            )}
+          >
+            <PanelPane
+              panels={panelWalk.panels}
+              activeIndex={panelActiveIndex}
+              onSelect={(index) => setPanelPaneUi({ activeIndex: index })}
+              collapsed={panelCollapsed}
+              onToggleCollapse={() => setPanelPaneUi({ collapsed: !panelCollapsed })}
+            />
           </div>
         )}
       </div>
@@ -740,71 +758,79 @@ function ChatView({
     </div>
     </DashboardLayout>
   )
-
-  function MessageThread({ entries: threadEntries, status }: { entries: typeof entries; status: ChatStatus }) {
-    // Group walked entries per message so every bubble keeps its avatar/header.
-    const groups = [] as { message: VocaUIMessage; parts: typeof threadEntries }[]
-    for (const entry of threadEntries) {
-      const last = groups[groups.length - 1]
-      if (last && last.message.id === entry.message.id) last.parts.push(entry)
-      else groups.push({ message: entry.message, parts: [entry] })
-    }
-    const chip = streamingStatusChip(groups, status)
-    const rendered = groups
-      .map((group, groupIndex) => {
-        const nodes = group.parts.map((entry) => renderEntry(entry))
-        if (nodes.every((node) => node === null)) return null
-        const isUser = group.message.role === 'user'
-        return (
-          <MessageScrollerItem
-            key={`msg-${group.message.id}`}
-            messageId={group.message.id}
-            scrollAnchor={groupIndex === groups.length - 1 && isUser}
-          >
-            <Message align={isUser ? 'end' : 'start'}>
-              {!isUser && <MessageAvatar>{TUTOR_AVATAR}</MessageAvatar>}
-              <MessageContent>
-                {!isUser && <MessageHeader>Voca</MessageHeader>}
-                <div className="flex flex-col items-start gap-2">{nodes}</div>
-              </MessageContent>
-            </Message>
-          </MessageScrollerItem>
-        )
-      })
-      .filter(Boolean)
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <MessageScrollerProvider autoScroll>
-          <MessageScroller>
-            <MessageScrollerViewport>
-              <MessageScrollerContent className="gap-6 py-4">
-                {rendered}
-                {chip !== null && (
-                  <MessageScrollerItem messageId="thinking">
-                    <Message align="start">
-                      <MessageAvatar>{TUTOR_AVATAR}</MessageAvatar>
-                      <MessageContent>
-                        <MessageHeader>Voca</MessageHeader>
-                        <Bubble variant="muted" align="start">
-                          <BubbleContent>
-                            <span className="shimmer">{chip}</span>
-                          </BubbleContent>
-                        </Bubble>
-                      </MessageContent>
-                    </Message>
-                  </MessageScrollerItem>
-                )}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <MessageScrollerButton />
-          </MessageScroller>
-        </MessageScrollerProvider>
-      </div>
-    )
-  }
 }
 
-type MessageGroup = { message: VocaUIMessage; parts: { part: VocaUIMessage['parts'][number] }[] }
+function MessageThread({
+  entries: threadEntries,
+  status,
+  renderEntry,
+}: {
+  entries: WalkedEntry[]
+  status: ChatStatus
+  renderEntry: (entry: WalkedEntry) => React.ReactNode
+}) {
+  // Group walked entries per message so every bubble keeps its avatar/header.
+  const groups = [] as { message: VocaUIMessage; parts: WalkedEntry[] }[]
+  for (const entry of threadEntries) {
+    const last = groups[groups.length - 1]
+    if (last && last.message.id === entry.message.id) last.parts.push(entry)
+    else groups.push({ message: entry.message, parts: [entry] })
+  }
+  const chip = streamingStatusChip(groups, status)
+  const rendered = groups
+    .map((group, groupIndex) => {
+      const nodes = group.parts.map((entry) => renderEntry(entry))
+      if (nodes.every((node) => node === null)) return null
+      const isUser = group.message.role === 'user'
+      return (
+        <MessageScrollerItem
+          key={`msg-${group.message.id}`}
+          messageId={group.message.id}
+          scrollAnchor={groupIndex === groups.length - 1 && isUser}
+        >
+          <Message align={isUser ? 'end' : 'start'}>
+            {!isUser && <MessageAvatar>{TUTOR_AVATAR}</MessageAvatar>}
+            <MessageContent>
+              {!isUser && <MessageHeader>Voca</MessageHeader>}
+              <div className="flex flex-col items-start gap-2">{nodes}</div>
+            </MessageContent>
+          </Message>
+        </MessageScrollerItem>
+      )
+    })
+    .filter(Boolean)
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <MessageScrollerProvider autoScroll>
+        <MessageScroller>
+          <MessageScrollerViewport>
+            <MessageScrollerContent className="gap-6 py-4">
+              {rendered}
+              {chip !== null && (
+                <MessageScrollerItem messageId="thinking">
+                  <Message align="start">
+                    <MessageAvatar>{TUTOR_AVATAR}</MessageAvatar>
+                    <MessageContent>
+                      <MessageHeader>Voca</MessageHeader>
+                      <Bubble variant="muted" align="start">
+                        <BubbleContent>
+                          <span className="shimmer">{chip}</span>
+                        </BubbleContent>
+                      </Bubble>
+                    </MessageContent>
+                  </Message>
+                </MessageScrollerItem>
+              )}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
+    </div>
+  )
+}
+
+type MessageGroup = { message: VocaUIMessage; parts: WalkedEntry[] }
 
 /**
  * The waiting chip covers a still-empty assistant turn — and nothing else:
