@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import anyio.to_thread
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -64,6 +65,7 @@ from voca.db.user_languages import (
     is_language_onboarded,
     stamp_last_practiced,
 )
+from voca.services import tts_assets
 from voca.services.auth import TransientAuthError, verify_token
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
 from voca.services.llm import LLM_BASE_URL, voca_model
@@ -175,6 +177,48 @@ async def get_current_user(authorization: str | None = Header(None)):
         status_code=503,
         detail="The tutor's auth service is momentarily unreachable — please try again.",
     ) from last_transient
+
+
+# --- TTS assets (browser speech; see services/tts_assets.py) -------------------------
+
+
+@app.get("/tts/assets/verify")
+async def tts_assets_verify(user=Depends(get_current_user)):
+    """Cookie-gate probe: the Next `/api/tts-gate` route calls this with the
+    browser's JWT to mint the same-origin `voca_tts` cookie; `ok` means the
+    token (and its profile anchor) check out."""
+    return {"ok": True}
+
+
+@app.get("/tts/assets/{key:path}")
+async def tts_assets_stream(key: str, user=Depends(get_current_user)):
+    """Stream one allowlisted checkpoint file from the private bucket.
+
+    The Next app proxies `/api/tts-assets/<key>` here by turning its
+    same-origin `voca_tts` cookie back into an Authorization header — stable,
+    authenticated same-origin URLs are the browser's (Cache API) cache keys.
+    Keys outside the allowlist 403 (voice files are public on Hugging Face and
+    fetch direct), a missing object 404s, bucket errors degrade to 503.
+    """
+    if not tts_assets.ALLOWED_KEY_RE.fullmatch(key):
+        raise HTTPException(status_code=403, detail="Unknown TTS asset key")
+    try:
+        meta = await anyio.to_thread.run_sync(tts_assets.object_meta, key)
+    except Exception:
+        logger.exception("tts asset meta lookup failed")
+        raise HTTPException(
+            status_code=503, detail="TTS asset storage is momentarily unavailable."
+        ) from None
+    if meta is None:
+        raise HTTPException(status_code=404, detail="TTS asset not found")
+    return StreamingResponse(
+        tts_assets.stream_object(key),
+        headers={
+            "Content-Type": meta["content_type"],
+            "Content-Length": str(meta["content_length"]),
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
+    )
 
 
 # --- Small Supabase helpers -----------------------------------------------------------
