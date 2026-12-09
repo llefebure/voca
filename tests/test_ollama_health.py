@@ -60,6 +60,20 @@ async def test_ollama_health_uses_cloud_models_url_and_bearer_auth(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [401, 403, 404, 500])
+async def test_ollama_health_marks_non_2xx_responses_unhealthy(monkeypatch, status_code):
+    install_fakes(
+        monkeypatch,
+        Settings(llm_base_url="https://ollama.com/v1", ollama_api_key="test-secret"),
+    )
+    FakeAsyncClient.response = SimpleNamespace(status_code=status_code)
+
+    result = await voca_main.ollama_health()
+
+    assert result == {"status": "error", "ollama_reachable": False}
+
+
+@pytest.mark.asyncio
 async def test_ollama_health_omits_authorization_without_a_key(monkeypatch):
     install_fakes(monkeypatch, Settings(ollama_api_key=None))
 

@@ -569,7 +569,11 @@ async def ollama_health():
                 headers=headers,
                 timeout=2.0,
             )
-            return {"status": "ok", "ollama_reachable": response.status_code < 500}
+            reachable = 200 <= response.status_code < 300
+            return {
+                "status": "ok" if reachable else "error",
+                "ollama_reachable": reachable,
+            }
     except Exception:
         # Do not reflect request/exception text: either can contain credentials.
         return {"status": "error", "message": "Ollama Cloud health check failed"}
