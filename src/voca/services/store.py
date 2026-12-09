@@ -58,7 +58,10 @@ _TABLES: dict[str, str] = {
 # text). `fsrs_data` (jsonb) takes dict payloads; the jsonb codec below
 # encodes them. Unlisted columns pass through as-is (text/uuid/enum/bool/int).
 _COLUMN_TYPES: dict[str, dict[str, str]] = {
-    "profiles": {},
+    "profiles": {
+        "onboarded_at": "timestamptz",
+        "updated_at": "timestamptz",
+    },
     "sessions": {
         "start_time": "timestamptz",
         "end_time": "timestamptz",
