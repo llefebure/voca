@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 /**
  * Browser smoke test: visit every route signed in, assert its title renders and
  * that NOTHING throws. This catches the classes of UI breakage the jsdom suite
- * cannot see: hydration errors, runtime crashes on real Supabase data, broken
+ * cannot see: hydration errors, runtime crashes on real Neon data, broken
  * imports that typecheck misses.
  *
  * Needs the dev stack up (`uv run task dev` in another shell); the authenticated

@@ -3,7 +3,7 @@
 // /progress — learning metrics for the active language: speaking activity
 // (sessions/active days/words), review activity (logged positive recalls vs
 // misses), and the current review-card snapshot. All math lives in lib/stats;
-// this page fetches (Supabase anon + RLS, like the library page) and renders.
+// this page fetches (Neon Data API + RLS, like the library page) and renders.
 //
 // The clock used for ranges and buckets is created in the fetch effect and
 // handed down as a prop: reading `new Date()` during render is an unstable

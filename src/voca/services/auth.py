@@ -1,7 +1,7 @@
 """Verify Managed Better Auth (Neon) JWTs against the branch's JWKS.
 
-The browser's `@neon/neon-js/supabase` client holds a session whose
-`access_token` is an Ed25519-signed, 15-minute JWT issued by Neon Auth. The
+The browser's `@neon/neon-js` client holds a session whose `token` is an
+Ed25519-signed, 15-minute JWT issued by Neon Auth. The
 backend only verifies (never mints): fetch the branch JWKS once per process
 (`NEON_AUTH_JWKS_URL`, cached + auto-refreshed by PyJWKClient), check the
 signature and the issuer (the origin of `NEON_AUTH_BASE_URL`), and hand the

@@ -1,6 +1,6 @@
 """Generate per-worktree env files for the hosted Neon project.
 
-Hosted-Neon era (this replaced the local Supabase `experimental.stack` mode):
+Hosted-Neon era (this replaced the legacy local stack mode):
 there is one Neon project (linked via the per-checkout `.neon` file), and every
 git worktree/branch gets its own Neon database **branch** — a copy-on-write
 clone of production carrying its own Auth + Data API services and its own
@@ -21,7 +21,7 @@ checkout from the linked branch:
   + the branch-scoped AWS_* object-storage connection (when the bucket is
   deployed)
   ``frontend/.env.local`` -> NEXT_PUBLIC_NEON_URL (https://<host>/<db>, the
-  `@neon/neon-js/supabase` base URL) + NEXT_PUBLIC_BACKEND_URL
+  `@neon/neon-js` base URL) + NEXT_PUBLIC_BACKEND_URL
   ``.worktree.env``      -> FRONTEND_PORT / BACKEND_PORT / NEON_BRANCH
 
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present in
@@ -247,11 +247,11 @@ def pull_neon_env() -> dict[str, str]:
 
 
 def neon_public_base_url(database_url: str) -> str:
-    """The `@neon/neon-js/supabase` base URL: https://<host>/<dbname>.
+    """The `@neon/neon-js` base URL: https://<host>/<dbname>.
 
-    Per /docs/auth/migrate/from-supabase: the host and database name of the
-    connection string, served over https; the SDK derives the Neon Auth and
-    Data API hosts by inserting `neonauth`/`apirest` labels into it. The
+    The host and database name of the connection string, served over https;
+    the SDK derives the Neon Auth and Data API hosts by inserting
+    `neonauth`/`apirest` labels into it. The
     pooled host must NOT be used (its labels already carry `-pooler`, which
     would derive 404 hosts) — only the direct endpoint's hostname is valid
     here. The password/query parts never land in the frontend env.
@@ -295,7 +295,7 @@ def write_env_files(
             )
             if neon_env.get(key)
         ),
-        # The `@neon/neon-js/supabase` base URL the node seeder
+        # The `@neon/neon-js` base URL the node seeder
         # (ensure-dev-user/test:e2e) reads from this dotenv.
         ("NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
         ("NEON_BRANCH", branch),

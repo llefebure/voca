@@ -3,7 +3,7 @@ import { TEST_EMAIL, TEST_PASSWORD, ensureUser } from './helpers/seed-user.mjs'
 
 /**
  * Signs the seeded E2E user in through the real /auth page, so the browser
- * storage (Supabase session) is exactly what a human session looks like. The
+ * storage (Neon Auth session) is exactly what a human session looks like. The
  * saved state is reused by the smoke project.
  */
 

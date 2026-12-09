@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 /**
- * Browser smoke suite. Requires the dev stack (`uv run task dev`) — supabase,
+ * Browser smoke suite. Requires the dev stack (`uv run task dev`) — Neon,
  * backend FastAPI on :8000, and the Next.js dev server on :3000. No webServer
  * directive: the stack is already the developer's environment.
  * Run it exclusively with `uv run task test:e2e` — the canonical path that

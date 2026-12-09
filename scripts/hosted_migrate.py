@@ -4,7 +4,7 @@ Env:sync keeps a checkout's env files on ITS branch, so targeting a different
 branch needs a temp env file: pin the branch, `neon env pull --file` into a
 gitignored scratch file, run scripts/db_migrate.py against its unpacked DSN,
 then re-pin the previous branch. Secrets live only in the temp file
-(`supabase/.temp`-style scratch lives in `.db-scratch/`, gitignored pattern
+(legacy CLI-style scratch lives in `.db-scratch/`, gitignored pattern
 below writes it once). Never prints values.
 """
 

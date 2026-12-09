@@ -11,7 +11,7 @@ import type { UIMessage } from 'ai'
 /**
  * Proxy between the browser's AI SDK chat and the FastAPI backend.
  *
- * - Forwards the Supabase bearer token from the incoming request.
+ * - Forwards the Neon Auth bearer token from the incoming request.
  * - Maps UIMessages into the `{role, content}` history the backend expects.
  * - Transcodes the backend's JSON SSE frames into the AI SDK UI message stream
  *   protocol so `useChat` can consume them:

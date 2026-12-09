@@ -27,9 +27,9 @@ def new_card_state() -> dict[str, Any]:
     """Initial FSRS card state as an object (fsrs `Card.to_dict()`).
 
     `cards.fsrs_data` is a JSONB column checked to hold an object
-    (`cards_fsrs_data_check`), so callers pass dicts straight to the
-    Supabase client — never `json.dumps` text, which PostgREST would
-    double-encode into a string value.
+    (`cards_fsrs_data_check`), so callers pass dicts straight to the store
+    layer — never `json.dumps` text, which would double-encode into a string
+    value.
     """
     return Card().to_dict()
 
@@ -37,7 +37,7 @@ def new_card_state() -> dict[str, Any]:
 def parse_card_state(state: dict[str, Any] | str) -> Card:
     """Parse a stored card state; a malformed row falls back to a fresh card.
 
-    Accepts the dict the Supabase API returns for an object JSONB column as
+    Accepts the dict the Data API returns for an object JSONB column as
     well as JSON text (rows written before the object-shaped fix, or seeded/
     imported partial JSON missing `card_id`, which the fsrs package requires);
     a bad row must never break the review path — the card just reschedules as
