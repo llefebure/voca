@@ -35,10 +35,10 @@ const seed = vi.hoisted(() => ({
   ],
 }))
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({
+    neon: createNeonMock({
       tables: {
         sessions: {
           maybeSingle: { status: 'completed', created_at: '2026-03-01T09:59:00Z', end_time: '2026-03-01T10:30:00Z' },

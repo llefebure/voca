@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PracticedLanguage } from '@/components/language-context'
-import type { SupabaseMockOptions } from './helpers/supabase-mock'
+import type { NeonMockOptions } from './helpers/neon-mock'
 
 // The sidebar language picker lists ONLY onboarded languages (per-language
 // onboarding — see plans/per-language-onboarding.md) plus an "Add new
@@ -11,7 +11,7 @@ const seed = vi.hoisted(() => {
   const seedRef = {
     profile: { id: 'test-user', target_language: 'es' },
     userLanguages: [] as Array<Partial<PracticedLanguage> & { language: string }>,
-    tables: undefined as unknown as SupabaseMockOptions['tables'],
+    tables: undefined as unknown as NeonMockOptions['tables'],
   }
   seedRef.tables = {
     profiles: { maybeSingle: () => seedRef.profile },
@@ -20,9 +20,9 @@ const seed = vi.hoisted(() => {
   return seedRef
 })
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
-  return { supabase: createSupabaseMock({ tables: seed.tables as never }) }
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
+  return { neon: createNeonMock({ tables: seed.tables as never }) }
 })
 
 vi.mock('next/navigation', async () => {
@@ -33,9 +33,9 @@ vi.mock('next/navigation', async () => {
 import { LanguageProvider } from '@/components/language-context'
 import { Sidebar } from '@/components/sidebar'
 import { navigationState } from './helpers/test-navigation'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 
-const supabaseMock = supabase as unknown as import('./helpers/supabase-mock').SupabaseMock
+const neonMock = neon as unknown as import('./helpers/neon-mock').NeonMock
 
 function renderSidebar() {
   return render(
@@ -60,8 +60,8 @@ beforeEach(() => {
   navigationState.replaces.length = 0
   seed.profile = { id: 'test-user', target_language: 'es' }
   seed.userLanguages = []
-  supabaseMock.writes.length = 0
-  supabaseMock.setUser({ id: 'test-user' })
+  neonMock.writes.length = 0
+  neonMock.setUser({ id: 'test-user' })
 })
 
 afterEach(() => {

@@ -1,7 +1,7 @@
 // Target (learning) languages Voca can tutor. The interface stays English;
 // per-language names and TTS config live here, mirroring the backend's
 // `services/languages.py`. The codes list is DB-canonical: the
-// `public.language_code` domain in supabase/migrations/ defines it, and a
+// `public.language_code` domain in db/migrations/ defines it, and a
 // drift-guard test (tests/languages.test.ts) asserts this map matches that
 // domain. Adding a language = one ALTER DOMAIN migration + entries here and
 // in the backend map.

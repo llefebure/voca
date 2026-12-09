@@ -1,6 +1,6 @@
 // Pure helpers + row shapes for the Progress page.
 //
-// Everything here is side-effect free: the page fetches rows from Supabase and
+// Everything here is side-effect free: the page fetches rows from Neon and
 // calls into these functions, so the math stays reviewable apart from the UI.
 //
 // Rating ints are FSRS's enum: 1=Again 2=Hard 3=Good 4=Easy. Voca only ever
@@ -18,7 +18,7 @@ import {
   subMonths,
 } from "date-fns"
 
-// --- Row shapes as stored in Supabase ---
+// --- Row shapes as stored in Neon ---
 
 /** The JSON in `cards.fsrs_data` (fsrs v6 `Card.to_dict()`; no review counters). */
 export type FsrsState = {

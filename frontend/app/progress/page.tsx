@@ -3,7 +3,7 @@
 // /progress — learning metrics for the active language: speaking activity
 // (sessions/active days/words), review activity (logged positive recalls vs
 // misses), and the current review-card snapshot. All math lives in lib/stats;
-// this page fetches (Supabase anon + RLS, like the library page) and renders.
+// this page fetches (Neon Data API + RLS, like the library page) and renders.
 //
 // The clock used for ranges and buckets is created in the fetch effect and
 // handed down as a prop: reading `new Date()` during render is an unstable
@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -111,7 +111,8 @@ export default function ProgressPage() {
     if (languageLoading || !activeLanguage) return
     const fetchProgress = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser()
+        const { data } = await neon.auth.getSession()
+        const user = data?.user ?? null
         if (!user) {
           router.push('/auth')
           return
@@ -121,17 +122,17 @@ export default function ProgressPage() {
         // the user toggles through ranges on loaded data.
         setNow(new Date())
         const [sessionsRes, cardsRes, reviewsRes] = await Promise.all([
-          supabase
+          neon
             .from('sessions')
             .select('start_time, status, recap')
             .eq('user_id', user.id)
             .eq('language', activeLanguage),
-          supabase
+          neon
             .from('cards')
             .select('fsrs_data, next_review')
             .eq('user_id', user.id)
             .eq('language', activeLanguage),
-          supabase
+          neon
             .from('card_reviews')
             .select('rating, reviewed_at')
             .eq('user_id', user.id)

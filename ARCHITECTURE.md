@@ -66,7 +66,7 @@ API under RLS.
 
 - **Rule:** The browser holds only publishable, browser-exposed config and reaches data purely as the Data API `authenticated` role behind RLS; every privileged read/write is backend-side over direct Postgres (owner role, RLS bypassed) and must scope rows by the JWT-verified `user_id`. Any new browser-writable table (or privilege) gets its scoped RLS policy in a migration first.
 - **Why:** RLS is the browser's *only* gate — e.g. transcripts has no INSERT policy (the browser can't fabricate tutor rows) and `agent_memory` is revoked from every API role — while the backend's authorization comes from `verify_token` → `get_current_user`, never from client-supplied ids. This is the Neon restatement of the old service-role/anon-key split: same trust boundary, different mechanics.
-- **Where it shows up:** the RLS section + policy comments in `db/migrations/0001` (+`0002`), `src/voca/services/auth.py` (JWKS verification, backend never mints), `src/voca/main.py` `get_current_user` + `engine.ensure_profile`, `src/voca/services/store.py` (SQL whitelist, bound params), `frontend/lib/supabase.ts`.
+- **Where it shows up:** the RLS section + policy comments in `db/migrations/0001` (+`0002`), `src/voca/services/auth.py` (JWKS verification, backend never mints), `src/voca/main.py` `get_current_user` + `engine.ensure_profile`, `src/voca/services/store.py` (SQL whitelist, bound params), `frontend/lib/neon.ts`.
 - **A conflict looks like:** a route trusting an unverified id, a privileged credential in a browser-exposed (`NEXT_PUBLIC_*`) variable, or a browser-accessible table whose policies aren't pinned.
 
 ### 7. One settings seam, one env-file generator

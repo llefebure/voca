@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { DEFAULT_LANGUAGE } from '@/lib/languages'
 
 /**
@@ -61,50 +61,52 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = React.useState(true)
 
   const refresh = React.useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const { data } = await neon.auth.getSession()
+    const user = data?.user ?? null
     if (!user) {
       setActiveLanguage(null)
       setPracticedLanguages([])
       return
     }
     const [profileRes, languagesRes] = await Promise.all([
-      supabase.from('profiles').select('target_language').eq('id', user.id).maybeSingle(),
-      supabase.from('user_languages').select('*').eq('user_id', user.id),
+      neon.from('profiles').select('target_language').eq('id', user.id).maybeSingle(),
+      neon.from('user_languages').select('*').eq('user_id', user.id),
     ])
     setActiveLanguage(profileRes.data?.target_language ?? DEFAULT_LANGUAGE)
     setPracticedLanguages(sortByLastPracticed((languagesRes.data as PracticedLanguage[]) ?? []))
   }, [])
 
   React.useEffect(() => {
-    // supabase-js is an external system: refresh in its subscription callback (the
-    // rule's blessed pattern), not from the effect body. An INITIAL_SESSION event
-    // fires right after subscribing, so the first load is covered without a direct
-    // call; SIGNED_IN/SIGNED_OUT keep the context in sync across logins.
+    // The vanilla Better Auth client exposes its session atom as
+    // `useSession` (not a React hook here). Its subscription fires with the
+    // current state, then on auth changes, and mounting it also activates
+    // Better Auth's focus/online/cross-tab session refresh handling.
+    // Token refreshes keep the same user id and must not refetch language
+    // rows, so only the initial settled state and user-id transitions refresh.
     let mounted = true
-    const { data } = supabase.auth.onAuthStateChange((event: string) => {
-      if (event !== 'INITIAL_SESSION' && event !== 'SIGNED_IN' && event !== 'SIGNED_OUT') {
-        return
-      }
+    let lastUserId: string | null | undefined
+    const unsubscribe = neon.auth.useSession.subscribe(({ data, isPending }) => {
+      if (isPending) return
+      const nextUserId = data?.user?.id ?? null
+      if (nextUserId === lastUserId) return
+      lastUserId = nextUserId
       void refresh().finally(() => {
         if (mounted) setLoading(false)
       })
     })
     return () => {
       mounted = false
-      data.subscription.unsubscribe()
+      unsubscribe()
     }
   }, [refresh])
 
   const toggleLanguage = React.useCallback(
     async (code: string) => {
       setActiveLanguage(code)
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
+      const { data } = await neon.auth.getSession()
+      const user = data?.user ?? null
       if (!user || code === activeLanguage) return
-      const { error } = await supabase
+      const { error } = await neon
         .from('profiles')
         .update({ target_language: code })
         .eq('id', user.id)

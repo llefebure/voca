@@ -1,7 +1,7 @@
 """Apply the project's Neon migrations (db/migrations/*.sql) in order.
 
-Replaces the Supabase CLI's `migration up` for the hosted-Neon era: each
-`NNNN_slug.sql` file runs at most once, tracked in `public.schema_migrations`
+Replaces the legacy migration CLI's `migration up` for the hosted-Neon era:
+each `NNNN_slug.sql` file runs at most once, tracked in `public.schema_migrations`
 (version primary key), mirroring the CLI's own ledger semantics. Every file
 runs inside one transaction. The connection is the migration target:
 

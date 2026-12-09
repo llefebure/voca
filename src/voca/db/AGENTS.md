@@ -12,8 +12,8 @@ before adding or changing a query.
   synced env). Tests inject the offline fake by patching this module's
   members (the `fake_store` fixture in `tests/conftest.py`). Auth-time
   profile guarantee (`ensure_profile`) routes through here too — Neon
-  Managed Auth owns `neon_auth.user`, so instead of the old Supabase-era
-  trigger, every JWT-verified request guarantees the FK anchor row.
+  Managed Auth owns `neon_auth.user`, so instead of a database trigger,
+  every JWT-verified request guarantees the FK anchor row.
 - `profiles.py` / `sessions.py` / `transcripts.py` / `cards.py` /
   `user_languages.py` — per-table query functions.
 - Cross-table flows live beside their primary table (`complete_onboarding` in

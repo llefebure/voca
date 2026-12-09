@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PracticedLanguage } from '@/components/language-context'
-import type { SupabaseMockOptions } from './helpers/supabase-mock'
+import type { NeonMockOptions } from './helpers/neon-mock'
 
-// Per-test state read lazily by the supabase mock (functions in TableConfig are
+// Per-test state read lazily by the neon mock (functions in TableConfig are
 // resolved at query time). Everything must be defined inside `vi.hoisted`: the
 // mock factory runs while the file's imports are evaluated, before the module
 // body, so a module-level `seed.tables = {...}` assignment would be too late.
@@ -11,7 +11,7 @@ const seed = vi.hoisted(() => {
   const seedRef = {
     userLanguages: [] as Array<Partial<PracticedLanguage> & { language: string }>,
     profileUpdateError: null as { message: string } | null,
-    tables: undefined as unknown as SupabaseMockOptions['tables'],
+    tables: undefined as unknown as NeonMockOptions['tables'],
   }
   // Closures must read `seedRef` (the object tests mutate), not local copies.
   seedRef.tables = {
@@ -24,18 +24,18 @@ const seed = vi.hoisted(() => {
   return seedRef
 })
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({ tables: seed.tables as never }),
+    neon: createNeonMock({ tables: seed.tables as never }),
   }
 })
 
 import { LanguageProvider, useLanguage } from '@/components/language-context'
-import { supabase } from '@/lib/supabase'
-import type { SupabaseMock } from './helpers/supabase-mock'
+import { neon } from '@/lib/neon'
+import type { NeonMock } from './helpers/neon-mock'
 
-const supabaseMock = supabase as unknown as SupabaseMock
+const neonMock = neon as unknown as NeonMock
 
 function Probe() {
   const { activeLanguage, loading, practicedLanguages, onboardedLanguages, toggleLanguage } = useLanguage()
@@ -67,8 +67,8 @@ beforeEach(() => {
   cleanup()
   seed.profileUpdateError = null
   seed.userLanguages = []
-  supabaseMock.writes.length = 0
-  supabaseMock.setUser({ id: 'test-user' })
+  neonMock.writes.length = 0
+  neonMock.setUser({ id: 'test-user' })
 })
 
 describe('LanguageProvider', () => {
@@ -90,10 +90,31 @@ describe('LanguageProvider', () => {
     renderProbe()
     await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('es'))
 
-    supabaseMock.setUser(null)
-    supabaseMock.emitAuthEvent('SIGNED_OUT')
+    neonMock.setUser(null)
+    neonMock.emitSessionChange()
     await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('none'))
     expect(screen.getByTestId('languages')).toHaveTextContent('')
+  })
+
+  it('ignores same-user session refreshes but reloads on user transitions', async () => {
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    const settledCalls = vi.mocked(neon.auth.getSession).mock.calls.length
+
+    // A refreshed JWT keeps the same user id: no extra profile/language reads.
+    neonMock.emitSessionChange()
+    expect(neon.auth.getSession).toHaveBeenCalledTimes(settledCalls)
+
+    // Sign-out, then sign-in as the same user: both are real transitions.
+    neonMock.setUser(null)
+    neonMock.emitSessionChange()
+    await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('none'))
+    expect(neon.auth.getSession).toHaveBeenCalledTimes(settledCalls + 1)
+
+    neonMock.setUser({ id: 'test-user' })
+    neonMock.emitSessionChange()
+    await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('es'))
+    expect(neon.auth.getSession).toHaveBeenCalledTimes(settledCalls + 2)
   })
 
   it('toggleLanguage persists the pointer and moves the language to the front', async () => {
@@ -103,7 +124,7 @@ describe('LanguageProvider', () => {
 
     fireEvent.click(screen.getByText('toggle-fr'))
     await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('fr'))
-    expect(supabaseMock.writes).toEqual([
+    expect(neonMock.writes).toEqual([
       { table: 'profiles', op: 'update', row: { target_language: 'fr' } },
     ])
     expect(screen.getByTestId('languages')).toHaveTextContent('fr@-')
@@ -114,7 +135,7 @@ describe('LanguageProvider', () => {
     renderProbe()
     await waitFor(() => expect(screen.getByTestId('active')).toHaveTextContent('es'))
     fireEvent.click(screen.getByText('toggle-es-same'))
-    await waitFor(() => expect(supabaseMock.writes).toHaveLength(0))
+    await waitFor(() => expect(neonMock.writes).toHaveLength(0))
     expect(screen.getByTestId('active')).toHaveTextContent('es')
   })
 
@@ -140,7 +161,7 @@ describe('LanguageProvider', () => {
 
     fireEvent.click(screen.getByText('toggle-fr'))
     await waitFor(() =>
-      expect(supabaseMock.writes).toEqual([
+      expect(neonMock.writes).toEqual([
         { table: 'profiles', op: 'update', row: { target_language: 'fr' } },
       ]),
     )

@@ -1,10 +1,11 @@
 """The `voca.db` engine seam: every table query resolves here.
 
 Backed by `services.store` — the fluent asyncpg client over Neon Lakebase
-Postgres (DirectPostgres + Managed Better Auth took the place of supabase-py;
-connection strings and JWT verification live in `voca.settings` /
-`voca.services.auth`). This seam replaced the old lazy supabase `client.py` +
-`async_.run_db` pair: queries are natively async (no to-thread hop).
+Postgres (direct Postgres + Managed Better Auth took the place of the old
+client-side stack; connection strings and JWT verification live in
+`voca.settings` / `voca.services.auth`). This seam replaced the old lazy
+`client.py` + `async_.run_db` pair: queries are natively async (no to-thread
+hop).
 
 The per-table modules resolve `engine.table(...)` at call time, so tests
 inject the offline fake by patching THIS module's members (the `fake_store`

@@ -1,7 +1,7 @@
 """Logfire (OpenTelemetry) telemetry for the FastAPI backend.
 
 `configure_telemetry(app)` is called once in `voca.main` at import time, before
-serving. FastAPI request handling, outgoing httpx calls (Supabase, Ollama), and
+serving. FastAPI request handling, outgoing httpx calls (Neon, Ollama), and
 Pydantic AI agent runs (tutor, session planner, post-session analyst,
 translator) then all appear as spans; Python `logging` records from `voca.*`
 loggers are routed through Logfire too.
@@ -57,7 +57,7 @@ def configure_telemetry(app: FastAPI) -> None:
         send_to_logfire="if-token-present",
     )
     logfire.instrument_fastapi(app)
-    # httpx instrumenting is library-wide: covers Supabase REST/auth calls and
+    # httpx instrumenting is library-wide: covers Neon Auth/Data API calls and
     # Ollama requests (pydantic-ai's OpenAI-compatible model transport incl.).
     logfire.instrument_httpx()
     logfire.instrument_pydantic_ai(include_content=True)

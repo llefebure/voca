@@ -221,7 +221,7 @@ async def tts_assets_stream(key: str, user=Depends(get_current_user)):
     )
 
 
-# --- Small Supabase helpers -----------------------------------------------------------
+# --- Small request helpers ---------------------------------------------------------------
 
 
 def compact_cards(rows: list[dict[str, Any]]) -> list[dict[str, str | None]]:

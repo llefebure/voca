@@ -1,6 +1,6 @@
 """The Voca data layer: a small fluent query client over Neon (Lakebase Postgres).
 
-This replaces the Supabase-era PostgREST client with direct Postgres access,
+This replaces the legacy hosted PostgREST client with direct Postgres access,
 keeping the call shapes `voca.main` already uses (`table("x").select(...).eq(...)`
 plus insert/upsert/update, order/limit/range, single/maybe_single) so the
 endpoints read the same and the offline test fake (`tests/conftest.py`) can
@@ -399,7 +399,7 @@ def pool() -> asyncpg.Pool:
 async def ensure_profile(user_id: str) -> None:
     """Idempotent profile-creation hook: run at JWT-verification time.
 
-    Replaces the Supabase-era `on_auth_user_created` trigger (Neon's Managed
+    Replaces the legacy auth-user-created trigger (Neon's Managed
     Auth owns `neon_auth.user`, so no trigger can attach to it): every
     authenticated request guarantees the FK anchor row exists before
     anything user-scoped is written. ON CONFLICT keeps it a cheap no-op for
