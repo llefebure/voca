@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_LANGUAGE,
   SUPPORTED_LANGUAGES,
+  VOICES_BY_LANGUAGE,
   languageName,
   previewLine,
   ttsFor,
   voicesFor,
 } from '@/lib/languages'
+import { VOICE_FILE_IDS } from '@/lib/voice-file-ids'
 
 // The DB's `public.language_code` domain in db/migrations/ is the single
 // canonical definition of the supported-language codes; this map must mirror
@@ -40,14 +42,14 @@ describe('languages', () => {
     expect(languageName(undefined)).toBe('Spanish')
   })
 
-  it('ttsFor returns the per-language speech model/voice', () => {
-    expect(ttsFor('es')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
-    expect(ttsFor('fr')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Coralie' })
+  it('ttsFor returns the per-language default voice (browser phonon-tts: language is the load option)', () => {
+    expect(ttsFor('es')).toEqual({ voice: 'Alicia' })
+    expect(ttsFor('fr')).toEqual({ voice: 'Coralie' })
     // The English entry is speech-only (the interface language — used by the
     // guided onboarding), never a learning-language option.
-    expect(ttsFor('en')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Zoey' })
+    expect(ttsFor('en')).toEqual({ voice: 'Zoey' })
     // Unknown languages still resolve to a (sensible default) config.
-    expect(ttsFor('de')).toEqual({ model: 'phonon:40m-multilingual', voice: 'Alicia' })
+    expect(ttsFor('de')).toEqual({ voice: 'Alicia' })
   })
 
   it('voicesFor lists each language\'s native voices including the default', () => {
@@ -62,6 +64,15 @@ describe('languages', () => {
     // The pinned TTS default is always a valid pick of its own catalog.
     expect(es).toContain(ttsFor('es').voice)
     expect(fr).toContain(ttsFor('fr').voice)
+  })
+
+  it('VOICE_FILE_IDS maps exactly every picker voice plus the English default, both ways', () => {
+    const pickerNames = [...VOICES_BY_LANGUAGE.es, ...VOICES_BY_LANGUAGE.fr]
+    const ids = Object.keys(VOICE_FILE_IDS)
+    expect(new Set(ids).size).toBe(ids.length) // no duplicate names
+    expect(new Set(ids)).toEqual(new Set([...pickerNames, ttsFor('en').voice]))
+    // ids are non-empty opaque strings
+    for (const id of Object.values(VOICE_FILE_IDS)) expect(id).toMatch(/^[A-Za-z0-9_-]+$/)
   })
 
   it('previewLine gives each language a canned intro and falls back to the default', () => {
