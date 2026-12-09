@@ -2,10 +2,37 @@
 
 import * as React from 'react'
 
-import { DEFAULT_LANGUAGE } from '@/lib/languages'
+import { DEFAULT_LANGUAGE, type LanguageCode, ttsFor } from '@/lib/languages'
+import { getTts, voiceUrl } from '@/lib/phonon-tts'
+import { ensureTtsSession, resetTtsSession } from '@/lib/tts-session'
 import { getVoicePref } from '@/lib/voice-pref'
 
 const MUTED_STORAGE_KEY = 'voca-tts-muted'
+
+/**
+ * Gate → engine (cached after the first load) → lazy voice fetch → one
+ * wait-then-play `synthWav`. A failed synth usually means the short-lived
+ * `voca_tts` cookie expired mid-conversation: clear the gate memo, re-mint,
+ * retry exactly once — the caller swallows anything still failing.
+ */
+async function synthWavBlob(
+  language: LanguageCode | 'en',
+  text: string,
+  voice: string,
+): Promise<Blob> {
+  await ensureTtsSession()
+  const tts = await getTts(language)
+  if (voice !== ttsFor(language).voice && !tts.voices.includes(voice)) {
+    await tts.addVoice(voice, voiceUrl(voice))
+  }
+  try {
+    return await tts.synthWav(text, { voice })
+  } catch {
+    resetTtsSession()
+    await ensureTtsSession()
+    return tts.synthWav(text, { voice })
+  }
+}
 
 // The muted preference lives in localStorage, an external store. Toggling in
 // this tab notifies local listeners (no `storage` event fires in the writing
@@ -28,11 +55,12 @@ function readMutedSnapshot(): boolean {
 /**
  * Speech playback for tutor messages: auto-speaks each finished reply (unless
  * muted), can replay a specific message, and stops whatever is playing.
- * Audio streams through the /api/tts proxy and plays via an `Audio` element;
- * the target language selects the model/voice (see lib/languages.ts) and the
- * user's per-language voice pick rides along (see lib/voice-pref.ts). `speak`
- * takes `{ voice, force }` options: a forced call plays even while muted
- * (voice-picker previews).
+ * Speech is synthesized in the browser (phonon-tts: checkpoint + voices
+ * stream/fetch once, then cache — see lib/phonon-tts.ts); the target language
+ * selects the default voice (lib/languages.ts) and the user's per-language
+ * voice pick rides along (lib/voice-pref.ts), lazy-fetched on first use.
+ * `speak` takes `{ voice, force }` options: a forced call plays even while
+ * muted (voice-picker previews).
  */
 export function useSpeech() {
   // Read localStorage through useSyncExternalStore so no server/client branch
@@ -68,17 +96,9 @@ export function useSpeech() {
       if (muted && !options?.force) return
       stop()
       try {
-        const response = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            lang,
-            voice: options?.voice ?? getVoicePref(lang ?? DEFAULT_LANGUAGE),
-          }),
-        })
-        if (!response.ok) return
-        const blob = await response.blob()
+        const language = (lang ?? DEFAULT_LANGUAGE) as LanguageCode | 'en'
+        const voice = options?.voice ?? getVoicePref(lang ?? DEFAULT_LANGUAGE) ?? ttsFor(language).voice
+        const blob = await synthWavBlob(language, text, voice)
         const url = URL.createObjectURL(blob)
         const audio = new Audio(url)
         audioRef.current = audio
@@ -89,7 +109,7 @@ export function useSpeech() {
         }
         await audio.play()
       } catch {
-        // Autoplay restrictions or a network hiccup: stay silent.
+        // Autoplay restrictions, a failed synthesis, or a network hiccup: stay silent.
       }
     },
     [muted, stop],
