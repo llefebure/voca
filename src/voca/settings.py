@@ -17,12 +17,12 @@ into the env file, so code and generator cannot drift apart.
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_DEFAULTS: dict[str, str] = {
-    "LLM_BASE_URL": "http://localhost:11434/v1",
-    "LLM_MODEL": "gemma4:31b-cloud",
+    "LLM_BASE_URL": "https://ollama.com/v1",
+    "LLM_MODEL": "gemma4:31b",
     "LOGFIRE_SERVICE_NAME": "voca-backend",
     "VOCA_FRONTEND_URLS": "http://localhost:3000,http://127.0.0.1:3000",
 }
@@ -59,7 +59,13 @@ class Settings(BaseSettings):
     """The one model every agent speaks through."""
 
     llm_base_url: str = ENV_DEFAULTS["LLM_BASE_URL"]
-    """Ollama's OpenAI-compatible base URL."""
+    """Ollama's OpenAI-compatible base URL (direct cloud `/v1`; local overrides allowed)."""
+
+    ollama_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OLLAMA_API_KEY"),
+    )
+    """Ollama Cloud API key; sent as Authorization: Bearer by the provider."""
 
     llm_log_requests: bool = Field(default=False, validation_alias=AliasChoices("VOCA_LLM_LOG"))
     """Verbose LLM request logging; any truthy env spelling ("1", "true", …) enables it."""
