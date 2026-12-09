@@ -21,7 +21,9 @@ import { InputGroupButton } from '@/components/ui/input-group'
  * dropdown labelled with the current voice for the active language. Choices
  * are the language's native voices (lib/languages.ts); picking one previews
  * it with a canned intro line and persists per language in localStorage
- * (lib/voice-pref.ts). Every speak path uses the pick via /api/tts.
+ * (lib/voice-pref.ts). Every speak path uses the pick via the browser speech
+ * engine (lib/phonon-tts.ts; the pick is lazy-fetched from its public
+ * Hugging Face voice file on first use).
  */
 export function VoicePicker({ lang }: { lang: string }) {
   const { voice, setVoice } = useVoicePref(lang)

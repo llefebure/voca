@@ -2,10 +2,52 @@
 
 import * as React from 'react'
 
-import { DEFAULT_LANGUAGE } from '@/lib/languages'
+import { DEFAULT_LANGUAGE, type LanguageCode, ttsFor } from '@/lib/languages'
+import { getTts, voiceUrl } from '@/lib/phonon-tts'
+import { ensureTtsSession, resetTtsSession } from '@/lib/tts-session'
 import { getVoicePref } from '@/lib/voice-pref'
 
 const MUTED_STORAGE_KEY = 'voca-tts-muted'
+
+/**
+ * The whole cookie-backed pipeline: gate → engine load (checkpoint stream,
+ * cached after the first) → lazy voice fetch → wait-then-play `synthWav`.
+ */
+async function speakPipeline(
+  language: LanguageCode | 'en',
+  text: string,
+  voice: string,
+): Promise<Blob> {
+  await ensureTtsSession()
+  const tts = await getTts(language)
+  if (voice !== ttsFor(language).voice && !tts.voices.includes(voice)) {
+    await tts.addVoice(voice, voiceUrl(voice))
+  }
+  return tts.synthWav(text, { voice })
+}
+
+/**
+ * Any failure in the pipeline re-mints the cookie once and reruns all of it.
+ * The `voca_tts` cookie backs every request here — the gate fetch itself and
+ * the checkpoint/voice loads inside `getTts`/`addVoice` — and a short-lived
+ * cookie expires under an unchanged JWT while the gate memo keys on the
+ * token, so a retry must cover the ENGINE LOAD too (failed loads are evicted
+ * from the engine memo, so the fresh cookie reaches a brand-new load, not
+ * just a second `synthWav`). Clearing the gate memo makes the pipeline's own
+ * first call re-mint; the caller swallows anything still failing.
+ */
+async function synthWavBlob(
+  language: LanguageCode | 'en',
+  text: string,
+  voice: string,
+): Promise<Blob> {
+  try {
+    return await speakPipeline(language, text, voice)
+  } catch {
+    resetTtsSession()
+    return speakPipeline(language, text, voice)
+  }
+}
 
 // The muted preference lives in localStorage, an external store. Toggling in
 // this tab notifies local listeners (no `storage` event fires in the writing
@@ -28,11 +70,12 @@ function readMutedSnapshot(): boolean {
 /**
  * Speech playback for tutor messages: auto-speaks each finished reply (unless
  * muted), can replay a specific message, and stops whatever is playing.
- * Audio streams through the /api/tts proxy and plays via an `Audio` element;
- * the target language selects the model/voice (see lib/languages.ts) and the
- * user's per-language voice pick rides along (see lib/voice-pref.ts). `speak`
- * takes `{ voice, force }` options: a forced call plays even while muted
- * (voice-picker previews).
+ * Speech is synthesized in the browser (phonon-tts: checkpoint + voices
+ * stream/fetch once, then cache — see lib/phonon-tts.ts); the target language
+ * selects the default voice (lib/languages.ts) and the user's per-language
+ * voice pick rides along (lib/voice-pref.ts), lazy-fetched on first use.
+ * `speak` takes `{ voice, force }` options: a forced call plays even while
+ * muted (voice-picker previews).
  */
 export function useSpeech() {
   // Read localStorage through useSyncExternalStore so no server/client branch
@@ -68,17 +111,9 @@ export function useSpeech() {
       if (muted && !options?.force) return
       stop()
       try {
-        const response = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            lang,
-            voice: options?.voice ?? getVoicePref(lang ?? DEFAULT_LANGUAGE),
-          }),
-        })
-        if (!response.ok) return
-        const blob = await response.blob()
+        const language = (lang ?? DEFAULT_LANGUAGE) as LanguageCode | 'en'
+        const voice = options?.voice ?? getVoicePref(lang ?? DEFAULT_LANGUAGE) ?? ttsFor(language).voice
+        const blob = await synthWavBlob(language, text, voice)
         const url = URL.createObjectURL(blob)
         const audio = new Audio(url)
         audioRef.current = audio
@@ -89,7 +124,7 @@ export function useSpeech() {
         }
         await audio.play()
       } catch {
-        // Autoplay restrictions or a network hiccup: stay silent.
+        // Autoplay restrictions, a failed synthesis, or a network hiccup: stay silent.
       }
     },
     [muted, stop],

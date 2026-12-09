@@ -119,12 +119,26 @@ vi.stubGlobal(
     if (url.includes('/sessions')) {
       return { ...ok, json: async () => ({ sessions: BACKEND_SESSIONS }) }
     }
-    if (url.includes('/api/tts')) {
-      return { ...ok, blob: async () => new Blob(['WAV']) }
+    if (url.includes('/api/tts-gate')) {
+      return { ...ok, text: async () => '{"ok":true}' }
     }
     return { ok: false, status: 404, json: async () => ({}) }
   }),
 )
+
+// Speech is browser-side now (lib/use-speech.ts): pages that happen to speak
+// get the mocked engine — no wasm, worker or checkpoint fetch in the smoke suite.
+vi.mock('@/lib/phonon-tts', () => ({
+  getTts: vi.fn(async () => ({
+    voices: [] as string[],
+    addVoice: vi.fn(async () => {}),
+    synthWav: vi.fn(async () => new Blob(['WAV'])),
+  })),
+  voiceUrl: vi.fn(
+    (name: string) =>
+      `https://huggingface.co/gradium/phonon-voices/resolve/main/voices/smoke-${name}.safetensors`,
+  ),
+}))
 
 vi.mock('@/lib/supabase', async () => {
   const { createSupabaseMock } = await import('./helpers/supabase-mock')

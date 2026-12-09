@@ -1,9 +1,47 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VoicePicker } from '@/components/voice-picker'
 import { previewLine } from '@/lib/languages'
 import { getVoicePref } from '@/lib/voice-pref'
+
+// The preview path is browser-side now: speak() calls the phonon-tts engine
+// (synthWav) with the picked voice. Both the engine module and the gate are
+// mocked — no wasm, no fetch, no supabase in this suite.
+const ttsMocks = vi.hoisted(() => {
+  const instance = {
+    voices: [] as string[],
+    addVoice: vi.fn(async (name: string) => {
+      instance.voices.push(name)
+    }),
+    synthWav: vi.fn(async () => new Blob(['FAKE_WAV'])),
+  }
+  return {
+    instance,
+    getTts: vi.fn(async () => instance),
+    voiceUrl: vi.fn(
+      (name: string) =>
+        `https://huggingface.co/gradium/phonon-voices/resolve/main/voices/fake-${name}.safetensors`,
+    ),
+  }
+})
+
+vi.mock('@/lib/phonon-tts', () => ({
+  getTts: ttsMocks.getTts,
+  voiceUrl: ttsMocks.voiceUrl,
+}))
+
+vi.mock('@/lib/tts-session', () => ({
+  ensureTtsSession: vi.fn(async () => true),
+  resetTtsSession: vi.fn(),
+}))
+
+beforeEach(() => {
+  ttsMocks.getTts.mockClear()
+  ttsMocks.instance.voices.length = 0
+  ttsMocks.instance.addVoice.mockClear()
+  ttsMocks.instance.synthWav.mockClear()
+})
 
 // RTL's auto-cleanup needs a global afterEach (vitest here runs without
 // globals, matching the other component tests — cleanup manually).
@@ -37,16 +75,7 @@ describe('VoicePicker', () => {
     expect(screen.getByLabelText(/Speech voice/)).toHaveTextContent('Hélène')
   })
 
-  it('previews a pick with the canned intro line through /api/tts', async () => {
-    const ttsCalls: Array<{ body: { text: string; lang: string; voice: string } }> = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string | URL, init?: RequestInit) => {
-        ttsCalls.push({ body: JSON.parse(String(init?.body)) })
-        return new Response('FAKE_WAV', { status: 200 })
-      }),
-    )
-
+  it('previews a pick through the browser engine with the picked voice', async () => {
     render(<VoicePicker lang="fr" />)
     const trigger = screen.getByLabelText(/Speech voice/)
 
@@ -55,11 +84,15 @@ describe('VoicePicker', () => {
     fireEvent.click(trigger)
     fireEvent.click(screen.getByText('Hélène'))
 
-    await waitFor(() => expect(ttsCalls).toHaveLength(1))
-    expect(ttsCalls[0].body).toEqual({
-      text: previewLine('fr'),
-      lang: 'fr',
+    await waitFor(() => expect(ttsMocks.instance.synthWav).toHaveBeenCalledTimes(1))
+    expect(ttsMocks.instance.synthWav).toHaveBeenCalledWith(previewLine('fr'), {
       voice: 'Hélène',
     })
+    // A non-default pick is fetched lazily from its Hugging Face resolve file.
+    expect(ttsMocks.instance.addVoice).toHaveBeenCalledWith(
+      'Hélène',
+      'https://huggingface.co/gradium/phonon-voices/resolve/main/voices/fake-Hélène.safetensors',
+    )
+    expect(ttsMocks.getTts).toHaveBeenCalledWith('fr')
   })
 })

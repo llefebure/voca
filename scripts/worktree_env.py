@@ -18,13 +18,14 @@ checkout from the linked branch:
   ``src/voca/.env``      -> DATABASE_URL (pooled, app traffic) +
   DATABASE_URL_UNPOOLED (migrations/admin) + NEON_AUTH_BASE_URL/NEON_AUTH_JWKS_URL
   (JWT verification) + NEON_DATA_API_URL + NEON_BRANCH + frontend CORS ports
+  + the branch-scoped AWS_* object-storage connection (when the bucket is
+  deployed)
   ``frontend/.env.local`` -> NEXT_PUBLIC_NEON_URL (https://<host>/<db>, the
   `@neon/neon-js/supabase` base URL) + NEXT_PUBLIC_BACKEND_URL
   ``.worktree.env``      -> FRONTEND_PORT / BACKEND_PORT / NEON_BRANCH
 
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present in
-``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
-(worktree-independent user overrides). Defaults when those lines are absent
+``src/voca/.env``. Defaults when those lines are absent
 come from ``voca.settings``'s ``ENV_DEFAULTS``. Connection strings and keys
 never leave the env files (this script logs URLs and port numbers only).
 
@@ -67,6 +68,22 @@ DEV_BRANCH = "dev"
 
 # Backend env keys pulled verbatim from the branch env (Neon-managed).
 BACKEND_PASSTHROUGH = (
+    "DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "NEON_AUTH_BASE_URL",
+    "NEON_AUTH_JWKS_URL",
+    "NEON_DATA_API_URL",
+    # Branch-scoped S3/object-storage connection (present once the bucket is
+    # deployed on the branch — `neon deploy` with the neon.ts buckets map).
+    "AWS_ENDPOINT_URL_S3",
+    "AWS_REGION",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+)
+
+# The subset env sync hard-fails on (a branch whose env predates its bucket
+# deploy still syncs — only the seeder needs the AWS_* keys).
+REQUIRED_BACKEND_KEYS = (
     "DATABASE_URL",
     "DATABASE_URL_UNPOOLED",
     "NEON_AUTH_BASE_URL",
@@ -247,7 +264,7 @@ def neon_public_base_url(database_url: str) -> str:
 def write_env_files(
     frontend_port: int, backend_port: int, branch: str, neon_env: dict[str, str]
 ) -> None:
-    missing = [key for key in BACKEND_PASSTHROUGH if not neon_env.get(key)]
+    missing = [key for key in REQUIRED_BACKEND_KEYS if not neon_env.get(key)]
     if missing:
         raise SystemExit(
             f"branch env is missing {missing} — run `neon deploy` (neon.ts declares "
@@ -266,6 +283,18 @@ def write_env_files(
         ("NEON_AUTH_BASE_URL", neon_env["NEON_AUTH_BASE_URL"]),
         ("NEON_AUTH_JWKS_URL", neon_env["NEON_AUTH_JWKS_URL"]),
         ("NEON_DATA_API_URL", neon_env["NEON_DATA_API_URL"]),
+        # Branch-scoped object storage (present once the bucket is deployed on
+        # the branch); written when provided, so pre-deploy syncs keep working.
+        *(
+            (key, neon_env[key])
+            for key in (
+                "AWS_ENDPOINT_URL_S3",
+                "AWS_REGION",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+            )
+            if neon_env.get(key)
+        ),
         # The `@neon/neon-js/supabase` base URL the node seeder
         # (ensure-dev-user/test:e2e) reads from this dotenv.
         ("NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
@@ -284,15 +313,11 @@ def write_env_files(
     ]
     write_kv(ENV_PATH, backend_env)
 
-    frontend_preserved = {
-        k: v for k, v in read_kv(FRONTEND_ENV_PATH).items() if k.startswith("TTS_")
-    }
     write_kv(
         FRONTEND_ENV_PATH,
         [
             ("NEXT_PUBLIC_NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
             ("NEXT_PUBLIC_BACKEND_URL", f"http://localhost:{backend_port}"),
-            *sorted(frontend_preserved.items()),
         ],
     )
 

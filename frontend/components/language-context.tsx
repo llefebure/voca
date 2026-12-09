@@ -83,7 +83,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     // fires right after subscribing, so the first load is covered without a direct
     // call; SIGNED_IN/SIGNED_OUT keep the context in sync across logins.
     let mounted = true
-    const { data } = supabase.auth.onAuthStateChange((event) => {
+    const { data } = supabase.auth.onAuthStateChange((event: string) => {
       if (event !== 'INITIAL_SESSION' && event !== 'SIGNED_IN' && event !== 'SIGNED_OUT') {
         return
       }

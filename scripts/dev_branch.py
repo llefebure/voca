@@ -71,6 +71,18 @@ def cmd_reset() -> int:
     # Data API host only (public URL, no credentials), never DATABASE_URL.
     _say(f"==> dev branch ready (Neon Auth: {env.get('NEON_AUTH_BASE_URL', '?')})")
     _say("==> test login: test@test.com / testtest  (frontend: uv run task dev)")
+    storage_keys = ("AWS_ENDPOINT_URL_S3", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+    if all(env.get(key) for key in storage_keys):
+        _say("==> seeding the branch's TTS assets bucket (idempotent)...")
+        proc = subprocess.run(["uv", "run", "task", "tts-assets:seed"], timeout=1200)
+        if proc.returncode != 0:
+            raise SystemExit(f"task tts-assets:seed failed ({proc.returncode})")
+    else:
+        _say(
+            "==> no AWS_* storage env in src/voca/.env; skipping tts-assets:seed "
+            "(re-run `uv run task env:sync` and `uv run task tts-assets:seed` after "
+            "the bucket is deployed on this branch)"
+        )
     return 0
 
 

@@ -193,7 +193,12 @@ export function createSupabaseMock(options: SupabaseMockOptions = {}): SupabaseM
     chains,
     auth: {
       getUser: vi.fn(async () => ({ data: { user: currentUser }, error: null })),
-      getSession: vi.fn(async () => ({ data: { session: currentUser }, error: null })),
+      getSession: vi.fn(async () => ({
+        // access_token so the TTS gate memo (lib/tts-session.ts) sees a real
+        // token in pages that speak; the /api/tts-gate fetch is stubbed 200.
+        data: { session: currentUser ? { access_token: 'test-token', ...currentUser } : null },
+        error: null,
+      })),
       onAuthStateChange: vi.fn((callback: (event: string) => void) => {
         authListeners.push(callback)
         // The real client fires INITIAL_SESSION right after subscribing (async).

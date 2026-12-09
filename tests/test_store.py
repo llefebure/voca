@@ -49,3 +49,21 @@ def test_due_where_binds_the_timestamp_and_filters():
     assert "next_review IS NULL" in sql
     assert "next_review <= $" in sql
     assert "user_id = $" in sql
+
+
+def test_profile_completion_stamps_bind_datetime_not_iso_strings():
+    """`complete_onboarding` writes profiles.onboarded_at (timestamptz) as an
+    ISO string — the type map must encode it, or asyncpg 500s /sessions/end
+    (the type map missed `profiles` entirely; found by the handoff e2e)."""
+    query = (
+        TableQuery("profiles")
+        .update({"onboarded_at": "2026-12-09T14:59:00.588530+00:00", "target_language": "es"})
+        .eq("id", "user-1")
+    )
+    query._sql()
+    assert len(query._params) == 3  # two SET values + the id filter
+    onboarded_at, target_language = query._params[: 2]
+    assert isinstance(onboarded_at, datetime)
+    assert onboarded_at.tzinfo is not None
+    assert onboarded_at == datetime(2026, 12, 9, 14, 59, 0, 588530, tzinfo=UTC)
+    assert target_language == "es"

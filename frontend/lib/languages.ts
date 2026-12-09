@@ -22,7 +22,7 @@ export function languageName(code?: string | null): string {
   return SUPPORTED_LANGUAGES.find((l) => l.code === code)?.name ?? 'Spanish'
 }
 
-type TtsConfig = { model: string; voice: string }
+type TtsConfig = { voice: string }
 
 // 'en' is a speech-only entry: the interface (and the onboarding chat) is
 // English regardless of the language being learned, so its spoken reply needs
@@ -31,25 +31,14 @@ type TtsConfig = { model: string; voice: string }
 type TtsLanguage = LanguageCode | 'en'
 
 const TTS_BY_LANGUAGE: Record<TtsLanguage, TtsConfig> = {
-  // One multilingual Ollama speech model serves every language (PCM WAV via
-  // /v1/audio/speech). The API has no language flag — the model reads the
-  // text and the voice supplies the speaker; a voice that does not speak the
-  // text's language produces broken pronunciation, so each language pins a
-  // native voice (catalog: `ollama show phonon:40m-multilingual`). Env
-  // overrides (TTS_MODEL_<CODE> / TTS_VOICE_<CODE>) only matter inside the
-  // TTS proxy route (server side).
-  en: {
-    model: process.env.TTS_MODEL_EN ?? 'phonon:40m-multilingual',
-    voice: process.env.TTS_VOICE_EN ?? 'Zoey',
-  },
-  es: {
-    model: process.env.TTS_MODEL_ES ?? 'phonon:40m-multilingual',
-    voice: process.env.TTS_VOICE_ES ?? 'Alicia',
-  },
-  fr: {
-    model: process.env.TTS_MODEL_FR ?? 'phonon:40m-multilingual',
-    voice: process.env.TTS_VOICE_FR ?? 'Coralie',
-  },
+  // Speech synthesis is browser-side (lib/phonon-tts.ts, one multilingual
+  // checkpoint); `lang` is the loader's required normalization language, and
+  // each language pins a native default voice (public gradium/phonon-voices
+  // files; ids in lib/voice-file-ids.ts). The user's per-language pick rides
+  // on top via lib/voice-pref.ts.
+  en: { voice: 'Zoey' },
+  es: { voice: 'Alicia' },
+  fr: { voice: 'Coralie' },
 }
 
 export function ttsFor(code?: string | null): TtsConfig {

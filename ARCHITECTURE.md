@@ -37,7 +37,7 @@ the backend reaches it over direct Postgres, the browser only through Neon's Dat
 
 - **Rule:** Every agent — tutor, onboarding, session-end analyst, translator — is constructed with `model=voca_model` from `voca.services.llm`, which resolves the single model setting via `voca.settings`. No agent picks its own model or model settings (stay at defaults; perf concerns are raised from real use, not pre-tuned).
 - **Why:** One point where model choice lives; no per-agent divergence; offline agent tests can assume one lane.
-- **Where it shows up:** `src/voca/services/llm.py`; the four construction sites (`src/voca/agents/*.py`, and `/translate` in `src/voca/main.py`) — `voca_model` is the one symbol a search enumerates completely. Related but separate: speech synthesis has its own one-speech-model lane (`phonon:40m-multilingual`, voice determines language) in `frontend/lib/languages.ts` + `frontend/app/api/tts`.
+- **Where it shows up:** `src/voca/services/llm.py`; the four construction sites (`src/voca/agents/*.py`, and `/translate` in `src/voca/main.py`) — `voca_model` is the one symbol a search enumerates completely. Related but separate: speech synthesis has its own one-speech-model lane — browser-side now (`phonon-tts`, `frontend/lib/phonon-tts.ts`; the one multilingual checkpoint streams from a private Neon bucket through the backend's `/tts/assets` routes; voice = per-language default in `lib/languages.ts`).
 - **A conflict looks like:** an `Agent(...)` with a model other than `voca_model`, or a per-feature model override knob.
 
 ### 3. DB-canonical truths, drift-guarded
