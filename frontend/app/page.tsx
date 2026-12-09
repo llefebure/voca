@@ -322,7 +322,7 @@ function ChatView({
             <BubbleContent>{isUser ? text : <Markdown>{text}</Markdown>}</BubbleContent>
           </Bubble>
           {!isUser && (
-            <div className="flex w-full items-center gap-1 px-1 opacity-40 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+            <div className="flex w-full items-center gap-1 px-1 opacity-100">
               <Tooltip>
                 <TooltipTrigger
                   render={
