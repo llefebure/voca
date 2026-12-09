@@ -16,6 +16,12 @@ tasks:
     cmds:
       - uv run python scripts/db_migrate.py
 
+  tts-assets:seed:
+    desc: Upload the three gated phonon checkpoint files to this branch's bucket (idempotent; needs the hf CLI auth + AWS_* env from env:sync)
+    dotenv: ['src/voca/.env']
+    cmds:
+      - uv run python scripts/tts_assets.py
+
   production:migrate:
     desc: 'Apply pending migrations to the production Neon branch (pin+restore; run env:sync after)'
     dotenv: ['src/voca/.env']

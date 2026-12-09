@@ -8,6 +8,14 @@ export default defineConfig({
   // `signInWithPassword`/`from()` call shapes). dataApi requires Neon Auth.
   auth: true,
   dataApi: true,
+  // Object storage: the private bucket holding the three gated phonon
+  // 40m-multilingual checkpoint files the browser-TTS asset route streams
+  // (see scripts/tts_assets.py seeder + voca.services.tts_assets). Private
+  // access ({} = the default policy) — applied on every branch, same as
+  // auth/dataApi.
+  buckets: {
+    "voca-tts-assets": {},
+  },
   // Branch policy: per-branch tuning
   branch: (branch) => {
     if (branch.isDefault) {
