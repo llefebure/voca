@@ -40,13 +40,13 @@ def main(argv: list[str] | None = None) -> int:
         _say("usage: hosted_tts_seed.py <branch-name>")
         return 2
     branch = argv[0]
-    _say(f"==> ensuring neon.ts policy on {branch!r}")
-    _run(["config", "apply", "--branch", branch, "--no-env-pull", "-y"])
-    _say(f"==> pulling {branch!r} env")
-    _run(["env", "pull", "--branch", branch, "--file", str(SCRATCH)])
-    env = os.environ.copy()
-    env.update(read_kv(SCRATCH))
     try:
+        _say(f"==> ensuring neon.ts policy on {branch!r}")
+        _run(["config", "apply", "--branch", branch, "--no-env-pull", "-y"])
+        _say(f"==> pulling {branch!r} env")
+        _run(["env", "pull", "--branch", branch, "--file", str(SCRATCH)])
+        env = os.environ.copy()
+        env.update(read_kv(SCRATCH))
         proc = subprocess.run(
             ["uv", "run", "python", "scripts/tts_assets.py"],
             env=env,

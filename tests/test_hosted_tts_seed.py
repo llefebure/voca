@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from scripts import hosted_tts_seed
 
 
@@ -45,4 +47,36 @@ def test_seed_failure_propagates_and_cleans_scratch(monkeypatch, tmp_path):
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1),
     )
     assert hosted_tts_seed.main(["production"]) == 1
+    assert not scratch.exists()
+
+
+def test_env_pull_failure_cleans_scratch(monkeypatch, tmp_path):
+    scratch = tmp_path / ".env.neon-scratch"
+    scratch.write_text("stale credentials\n")
+    monkeypatch.setattr(hosted_tts_seed, "SCRATCH", scratch)
+
+    def fail_pull(args):
+        if args[:2] == ["env", "pull"]:
+            raise SystemExit("pull failed")
+
+    monkeypatch.setattr(hosted_tts_seed, "_run", fail_pull)
+    with pytest.raises(SystemExit):
+        hosted_tts_seed.main(["production"])
+
+    assert not scratch.exists()
+
+
+def test_env_read_failure_cleans_scratch(monkeypatch, tmp_path):
+    scratch = tmp_path / ".env.neon-scratch"
+    scratch.write_text("stale credentials\n")
+    monkeypatch.setattr(hosted_tts_seed, "SCRATCH", scratch)
+    monkeypatch.setattr(hosted_tts_seed, "_run", lambda args: None)
+
+    def fail_read(_path):
+        raise OSError("unreadable env")
+
+    monkeypatch.setattr(hosted_tts_seed, "read_kv", fail_read)
+    with pytest.raises(OSError, match="unreadable env"):
+        hosted_tts_seed.main(["production"])
+
     assert not scratch.exists()

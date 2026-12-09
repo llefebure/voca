@@ -792,7 +792,7 @@ async def end_session(request: SessionActionRequest, user=Depends(get_current_us
 
 
 @app.post("/translate", response_model=TranslationResponse)
-async def translate_text(request: TranslationRequest):
+async def translate_text(request: TranslationRequest, user=Depends(get_current_user)):
     prompt = (
         f"Translate the following text from {request.source_lang} to "
         f"{request.target_lang}:\n{request.text}"

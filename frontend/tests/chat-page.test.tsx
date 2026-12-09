@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -316,5 +316,43 @@ describe('tutor action row visibility', () => {
     expect(sameAction).toBe(actionButton)
     expect(actionRow).toBeVisible()
     expect(actionRow).toHaveClass('opacity-100')
+  })
+
+  it('sends the verified bearer token with translate requests', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ translation: 'Hello' }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const chat = await chatMock()
+      chat.__resetChat({
+        status: 'ready',
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'A steady reply' }],
+          },
+        ],
+      })
+      renderChat()
+
+      const message = (await screen.findByText('A steady reply')).closest(
+        '[data-slot="message"]',
+      )
+      const actionButton = message?.querySelector('button')
+      if (!(actionButton instanceof HTMLElement)) throw new Error('No translate action')
+      await act(async () => {
+        actionButton.click()
+      })
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect(url).toContain('/api/backend/translate')
+      expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-token')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

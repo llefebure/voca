@@ -526,9 +526,17 @@ function ChatView({
   function handleTranslate(text: string) {
     void (async () => {
       try {
+        const { data: authData } = await neon.auth.getSession()
+        const session = authData?.session ?? null
+        if (!session?.token) {
+          throw new Error('Your session has expired. Please sign in again.')
+        }
         const response = await fetch(`${API_BASE}/translate`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
           body: JSON.stringify({ text, source_lang: targetLanguage, target_lang: 'en' }),
         })
         if (!response.ok) throw new Error('Translation failed')
