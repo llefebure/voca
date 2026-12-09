@@ -21,8 +21,8 @@ per-learner memory notebook carries your goals, interests, and level across conv
 ## How it's put together
 
 - **Backend** — Python + FastAPI + `pydantic-ai`, served by uvicorn; every agent runs on a single
-  LLM lane (Ollama, OpenAI-compatible). Chat streams over SSE; TTS is a separate Ollama speech
-  model. Start in `src/voca/main.py`; agents in `src/voca/agents/`.
+  LLM lane (direct Ollama Cloud, OpenAI-compatible). Chat streams over SSE; TTS is browser-side
+  `phonon-tts`, not an Ollama speech model. Start in `src/voca/main.py`; agents in `src/voca/agents/`.
 - **Frontend** — Next.js (App Router), Tailwind v4, Base UI + shadcn primitives. The chat page,
   canvas panel, and voice picker live in `frontend/app/` and `frontend/components/`.
 - **Data** — Postgres on Neon with Managed Better Auth (Neon Auth) for identity. The backend talks
@@ -44,6 +44,10 @@ uv run task dev
 That syncs the Neon branch, applies migrations, ensures a dev login, and serves the backend on
 :8000 and the frontend on :3000. The full command table (tests, migrations, worktrees, e2e) is in
 [`AGENTS.md`](AGENTS.md) — it is the source of truth for how to run things here.
+
+Real LLM use needs an Ollama Cloud API key: put `OLLAMA_API_KEY` in the gitignored
+`src/voca/.env` once per checkout/worktree (`env:sync` preserves it on later runs). Offline tests
+and frontend work do not need it; `uv run task test:all` does.
 
 ## Repo map
 
