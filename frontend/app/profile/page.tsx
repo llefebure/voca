@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useRouter } from 'next/navigation'
@@ -20,7 +20,8 @@ export default function ProfilePage() {
   useEffect(() => {
     const checkUser = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser()
+        const { data } = await neon.auth.getSession()
+        const user = data?.user ?? null
         if (!user) router.push('/auth')
       } catch (error) {
         console.error('Error checking the signed-in user:', error)

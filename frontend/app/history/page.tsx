@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useRouter } from 'next/navigation'
@@ -46,7 +46,8 @@ export default function HistoryPage() {
     const offset = page * PAGE_SIZE
     const fetchSessions = async () => {
       try {
-        const { data: { session } } = await supabase.auth.getSession()
+        const { data: authData } = await neon.auth.getSession()
+        const session = authData?.session ?? null
         if (!session) {
           router.push('/auth')
           return
@@ -59,7 +60,7 @@ export default function HistoryPage() {
         })
         const response = await fetch(`${BACKEND_URL}/sessions?${params}`, {
           headers: {
-            'Authorization': `Bearer ${session.access_token}`
+            'Authorization': `Bearer ${session.token}`
           }
         })
 

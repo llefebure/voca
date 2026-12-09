@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, use, Suspense, type ReactNode } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -91,7 +91,7 @@ function RecapContent({ params }: { params: Promise<{ sessionId: string }> }) {
   useEffect(() => {
     const fetchRecap = async () => {
       try {
-        const { data: session } = await supabase
+        const { data: session } = await neon
           .from('sessions')
           .select('recap, user_id')
           .eq('id', sessionId)

@@ -7,7 +7,7 @@ import { getVoicePref } from '@/lib/voice-pref'
 
 // The preview path is browser-side now: speak() calls the phonon-tts engine
 // (synthWav) with the picked voice. Both the engine module and the gate are
-// mocked — no wasm, no fetch, no supabase in this suite.
+// mocked — no wasm, no fetch, no neon in this suite.
 const ttsMocks = vi.hoisted(() => {
   const instance = {
     voices: [] as string[],

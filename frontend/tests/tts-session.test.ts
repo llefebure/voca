@@ -7,8 +7,8 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
 }))
 
-vi.mock('@/lib/supabase', () => ({
-  supabase: { auth: { getSession: mocks.getSession } },
+vi.mock('@/lib/neon', () => ({
+  neon: { auth: { getSession: mocks.getSession } },
 }))
 
 const TOKEN_1 = 'token-1'
@@ -16,7 +16,7 @@ const TOKEN_2 = 'token-2'
 
 function withSession(token: string | null) {
   mocks.getSession.mockResolvedValue({
-    data: { session: token ? { access_token: token } : null },
+    data: { session: token ? { token } : null },
     error: null,
   })
 }

@@ -1,9 +1,9 @@
 import { vi } from 'vitest'
 
 /**
- * Mock of `@/lib/supabase`'s client, covering the query surface Voca's pages
- * use (select/eq/order/single/maybeSingle + upsert/update/insert chains), the
- * way the backend suite mocks its supabase client: canned data, no network.
+ * Mock of `@/lib/neon`'s native client, covering the query surface Voca's
+ * pages use (select/eq/order/single/maybeSingle + upsert/update/insert
+ * chains), with canned data and no network.
  *
  * Data is configured per table; every query builder method is a pass-through,
  * so tests pin the *result* for a `(table, terminator)` pair rather than the
@@ -31,17 +31,32 @@ type TableConfig = {
   onDelete?: (id: unknown) => void
 }
 
-export type SupabaseMockOptions = {
+export type NeonMockOptions = {
   /** Signed-in user; null tests the signed-out paths. */
   user?: FakeUser | null
   tables?: Record<string, TableConfig>
 }
 
-export type SupabaseMock = {
-  emitAuthEvent: (event: string) => void
+type NativeSessionState = {
+  data: {
+    session: { token: string } & FakeUser
+    user: FakeUser
+  } | null
+  isPending: boolean
+}
+
+export type NeonMock = {
+  /** Publish the current session to `useSession.subscribe` listeners. */
+  emitSessionChange: () => void
   from: ReturnType<typeof vi.fn>
-  auth: Record<string, ReturnType<typeof vi.fn>>
-  /** Switch the signed-in user (also records it for assertions). */
+  auth: {
+    getSession: ReturnType<typeof vi.fn>
+    useSession: { subscribe: ReturnType<typeof vi.fn> }
+    signIn: { email: ReturnType<typeof vi.fn> }
+    signUp: { email: ReturnType<typeof vi.fn> }
+    signOut: ReturnType<typeof vi.fn>
+  }
+  /** Switch the signed-in user; call `emitSessionChange` to notify. */
   setUser: (next: FakeUser | null) => void
   /** Every write op performed, in order: upsert/update/insert/delete. */
   writes: Array<{ table: string; op: 'insert' | 'upsert' | 'update' | 'delete'; row: unknown }>
@@ -62,14 +77,31 @@ export type ChainRecord = {
   writeSelected: boolean
 }
 
-export function createSupabaseMock(options: SupabaseMockOptions = {}): SupabaseMock {
+export function createNeonMock(options: NeonMockOptions = {}): NeonMock {
   const tables = options.tables ?? {}
   const writes: Array<{ table: string; op: 'insert' | 'upsert' | 'update' | 'delete'; row: unknown }> = []
   const chains: ChainRecord[] = []
   let currentUser: FakeUser | null =
     options.user === undefined ? { id: 'test-user' } : options.user
 
-  const authListeners: Array<(event: string) => void> = []
+  const sessionListeners = new Set<(state: NativeSessionState) => void>()
+
+  function currentSessionState(): NativeSessionState {
+    return {
+      data: currentUser
+        ? {
+            session: { token: 'test-token', ...currentUser },
+            user: currentUser,
+          }
+        : null,
+      isPending: false,
+    }
+  }
+
+  function emitSessionChange() {
+    const state = currentSessionState()
+    sessionListeners.forEach((listener) => listener(state))
+  }
 
   function value(cfgEntry: unknown): unknown {
     return typeof cfgEntry === 'function' ? cfgEntry() : cfgEntry
@@ -184,7 +216,7 @@ export function createSupabaseMock(options: SupabaseMockOptions = {}): SupabaseM
   // The real client is a plain object here; pages only use `.auth` / `.from`.
   // Closures read `currentUser` so tests can swap the signed-in user at runtime.
   return {
-    emitAuthEvent: (event: string) => authListeners.forEach((callback) => callback(event)),
+    emitSessionChange,
     setUser: (next: FakeUser | null) => {
       currentUser = next
     },
@@ -192,28 +224,42 @@ export function createSupabaseMock(options: SupabaseMockOptions = {}): SupabaseM
     writes,
     chains,
     auth: {
-      getUser: vi.fn(async () => ({ data: { user: currentUser }, error: null })),
       getSession: vi.fn(async () => ({
-        // access_token so the TTS gate memo (lib/tts-session.ts) sees a real
-        // token in pages that speak; the /api/tts-gate fetch is stubbed 200.
-        data: { session: currentUser ? { access_token: 'test-token', ...currentUser } : null },
+        data: currentUser
+          ? {
+              // `token` is the native Better Auth JWT field; the TTS gate
+              // memo (lib/tts-session.ts) reads it in pages that speak.
+              session: { token: 'test-token', ...currentUser },
+              user: currentUser,
+            }
+          : null,
         error: null,
       })),
-      onAuthStateChange: vi.fn((callback: (event: string) => void) => {
-        authListeners.push(callback)
-        // The real client fires INITIAL_SESSION right after subscribing (async).
-        queueMicrotask(() => callback('INITIAL_SESSION'))
-        return { data: { subscription: { unsubscribe: () => {} } } }
+      useSession: {
+        subscribe: vi.fn((callback: (state: NativeSessionState) => void) => {
+          sessionListeners.add(callback)
+          // Nanostores subscribe fires immediately with the current state.
+          callback(currentSessionState())
+          return () => sessionListeners.delete(callback)
+        }),
+      },
+      signIn: {
+        email: vi.fn(async () => ({
+          data: { user: currentUser, session: currentUser },
+          error: null,
+        })),
+      },
+      signUp: {
+        email: vi.fn(async () => ({
+          data: { user: currentUser, session: currentUser },
+          error: null,
+        })),
+      },
+      signOut: vi.fn(async () => {
+        currentUser = null
+        emitSessionChange()
+        return { error: null }
       }),
-      signInWithPassword: vi.fn(async () => ({
-        data: { user: currentUser, session: currentUser },
-        error: null,
-      })),
-      signUp: vi.fn(async () => ({
-        data: { user: currentUser, session: currentUser },
-        error: null,
-      })),
-      signOut: vi.fn(async () => ({ error: null })),
     },
   }
 }

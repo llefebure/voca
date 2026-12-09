@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
@@ -50,7 +50,8 @@ export default function OnboardingPage() {
   useEffect(() => {
     const checkProfile = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser()
+        const { data: authData } = await neon.auth.getSession()
+        const user = authData?.user ?? null
         if (!user) {
           router.push('/auth')
           return
@@ -59,11 +60,11 @@ export default function OnboardingPage() {
         // guided conversation (a reloaded first-run, or an in-flight pick
         // from the add-flow) and never creates one. 404 = nothing open →
         // the picker (also where completed users land to add a language).
-        const { data: { session } } = await supabase.auth.getSession()
+        const session = authData?.session ?? null
         const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${session?.access_token}`,
+            Authorization: `Bearer ${session?.token}`,
             'Content-Type': 'application/json',
           },
         })
@@ -89,11 +90,12 @@ export default function OnboardingPage() {
     if (!selected || submitting) return
     setSubmitting(true)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data: authData } = await neon.auth.getSession()
+      const session = authData?.session ?? null
       const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${session?.access_token}`,
+          Authorization: `Bearer ${session?.token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ language: selected }),

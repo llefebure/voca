@@ -1,6 +1,6 @@
 'use client'
 
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 
 // The speech assets are served by the Next /api/tts-assets proxy, which
 // authorizes via the HttpOnly `voca_tts` cookie. There is no cookie session
@@ -27,8 +27,8 @@ export function resetTtsSession(): void {
  * proxy will answer 401 loudly in the console.
  */
 export async function ensureTtsSession(): Promise<boolean> {
-  const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
+  const { data } = await neon.auth.getSession()
+  const token = data?.session?.token
   if (!token) return false
   if (token === gatedToken) return true
   const response = await fetch('/api/tts-gate', {

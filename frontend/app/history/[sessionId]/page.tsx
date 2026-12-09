@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, use, Suspense } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useRouter } from 'next/navigation'
@@ -137,12 +137,13 @@ function TranscriptContent({ params }: { params: Promise<{ sessionId: string }> 
   useEffect(() => {
     const load = async () => {
       try {
-        const { data: { session: auth } } = await supabase.auth.getSession()
+        const { data: authData } = await neon.auth.getSession()
+        const auth = authData?.session ?? null
         if (!auth) {
           router.push('/auth')
           return
         }
-        const { data: sessionRow } = await supabase
+        const { data: sessionRow } = await neon
           .from('sessions')
           .select('status, created_at, end_time')
           .eq('id', sessionId)
@@ -152,7 +153,7 @@ function TranscriptContent({ params }: { params: Promise<{ sessionId: string }> 
           return
         }
         setMeta(sessionRow as SessionMeta)
-        const { data } = await supabase
+        const { data } = await neon
           .from('transcripts')
           .select('speaker, text, payload')
           .eq('session_id', sessionId)

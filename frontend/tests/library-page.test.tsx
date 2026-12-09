@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SupabaseMockOptions } from './helpers/supabase-mock'
+import type { NeonMockOptions } from './helpers/neon-mock'
 
-// Per-test state read lazily by the supabase mock (functions in TableConfig are
+// Per-test state read lazily by the neon mock (functions in TableConfig are
 // resolved at query time) — same hoisted-ref pattern as language-context.test.
 const seed = vi.hoisted(() => {
   const seedRef = {
     cards: [] as Array<Record<string, unknown>>,
-    tables: undefined as unknown as SupabaseMockOptions['tables'],
+    tables: undefined as unknown as NeonMockOptions['tables'],
   }
   seedRef.tables = {
     profiles: { maybeSingle: { id: 'test-user', target_language: 'es' } },
@@ -23,10 +23,10 @@ const seed = vi.hoisted(() => {
   return seedRef
 })
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({ tables: seed.tables as never }),
+    neon: createNeonMock({ tables: seed.tables as never }),
   }
 })
 
@@ -55,20 +55,20 @@ function makeCards(count: number) {
 
 import LibraryPage from '@/app/library/page'
 import { LanguageProvider } from '@/components/language-context'
-import { supabase } from '@/lib/supabase'
-import type { SupabaseMock } from './helpers/supabase-mock'
+import { neon } from '@/lib/neon'
+import type { NeonMock } from './helpers/neon-mock'
 
-const supabaseMock = supabase as unknown as SupabaseMock
+const neonMock = neon as unknown as NeonMock
 
 /** Paged cards chains, oldest built → newest; last one is the live query. */
 function lastCardsChain() {
-  const cardChains = supabaseMock.chains.filter((chain) => chain.table === 'cards')
+  const cardChains = neonMock.chains.filter((chain) => chain.table === 'cards')
   expect(cardChains.length).toBeGreaterThan(0)
   return cardChains[cardChains.length - 1]
 }
 
 function pagedCardsChains() {
-  return supabaseMock.chains.filter((chain) => chain.table === 'cards' && chain.range)
+  return neonMock.chains.filter((chain) => chain.table === 'cards' && chain.range)
 }
 
 async function renderLibrary() {
@@ -84,8 +84,8 @@ async function renderLibrary() {
 beforeEach(() => {
   cleanup()
   seed.cards = makeCards(30)
-  supabaseMock.chains.length = 0
-  supabaseMock.setUser({ id: 'test-user' })
+  neonMock.chains.length = 0
+  neonMock.setUser({ id: 'test-user' })
 })
 
 afterEach(() => {

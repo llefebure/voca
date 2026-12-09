@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
@@ -68,7 +68,8 @@ export default function LibraryPage() {
     const offset = page * PAGE_SIZE
     const fetchCards = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser()
+        const { data: authData } = await neon.auth.getSession()
+        const user = authData?.user ?? null
         if (!user) {
           router.push('/auth')
           return
@@ -77,7 +78,7 @@ export default function LibraryPage() {
         // Search is server-side: one or-filter over front/back. `,()*` are
         // special in the or-filter syntax, so strip them from the term.
         const term = query.replace(/[,()*]/g, '')
-        let request = supabase
+        let request = neon
           .from('cards')
           .select('*', { count: 'exact' })
           .eq('user_id', user.id)
@@ -117,7 +118,7 @@ export default function LibraryPage() {
     try {
       // RLS refusals and already-deleted rows delete zero rows without error, so
       // a .select('id') round trip confirms the deletion actually happened.
-      const { data, error } = await supabase
+      const { data, error } = await neon
         .from('cards')
         .delete()
         .eq('id', id)

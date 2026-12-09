@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SupabaseMockOptions } from './helpers/supabase-mock'
+import type { NeonMockOptions } from './helpers/neon-mock'
 
 /**
  * The per-language onboarding contracts:
@@ -20,7 +20,7 @@ import type { SupabaseMockOptions } from './helpers/supabase-mock'
  * The write itself is a backend endpoint (fetch) — stubbed per test.
  */
 
-// Read lazily by the supabase mock (functions in TableConfig resolve at query
+// Read lazily by the neon mock (functions in TableConfig resolve at query
 // time) — same hoisted-ref pattern as language-context.test.
 const seed = vi.hoisted(() => {
   const seedRef = {
@@ -44,7 +44,7 @@ const seed = vi.hoisted(() => {
       status: 200,
       body: { session_id: 'sess-onb', kind: 'onboarding', language: 'es' } as unknown,
     },
-    tables: undefined as unknown as SupabaseMockOptions['tables'],
+    tables: undefined as unknown as NeonMockOptions['tables'],
   }
   seedRef.tables = {
     profiles: {
@@ -79,10 +79,10 @@ const fetchMock = vi.hoisted(() =>
   ),
 )
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({ tables: seed.tables as never }),
+    neon: createNeonMock({ tables: seed.tables as never }),
   }
 })
 

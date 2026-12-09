@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { useLanguage } from "@/components/language-context"
 import { languageName } from "@/lib/languages"
-import { supabase } from "@/lib/supabase"
+import { neon } from "@/lib/neon"
 import { useRouter } from "next/navigation"
 
 const navItems = [
@@ -39,7 +39,7 @@ export function Sidebar() {
   const { activeLanguage, onboardedLanguages, toggleLanguage } = useLanguage()
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut()
+    await neon.auth.signOut()
     router.push('/auth')
   }
 

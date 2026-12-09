@@ -4,7 +4,7 @@ import type { ReactElement } from 'react'
 import { LanguageProvider } from '@/components/language-context'
 
 /**
- * Smoke-renders every page route in jsdom with Supabase mocked (canned rows
+ * Smoke-renders every page route in jsdom with Neon mocked (canned rows
  * below, defined in vi.hoisted because the mock factory runs while imports are
  * evaluated, before the module body). The contract under test: each page
  * mounts, loads its data and unmounts without crashing — the failure mode
@@ -140,9 +140,9 @@ vi.mock('@/lib/phonon-tts', () => ({
   ),
 }))
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
-  return { supabase: createSupabaseMock({ tables: seed.tables as never }) }
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
+  return { neon: createNeonMock({ tables: seed.tables as never }) }
 })
 
 // Recharts' ResponsiveContainer drives a requestAnimationFrame/ResizeObserver
@@ -202,11 +202,11 @@ import RecapPage from '@/app/recap/[sessionId]/page'
 import ProgressPage from '@/app/progress/page'
 import LibraryPage from '@/app/library/page'
 import ProfilePage from '@/app/profile/page'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { navigationState } from './helpers/test-navigation'
-import type { SupabaseMock } from './helpers/supabase-mock'
+import type { NeonMock } from './helpers/neon-mock'
 
-const supabaseMock = supabase as unknown as SupabaseMock
+const neonMock = neon as unknown as NeonMock
 
 /** Render inside the real LanguageProvider; give effects/data loads a beat. */
 async function renderPage(ui: ReactElement, { withProvider = true } = {}) {
@@ -234,7 +234,7 @@ function detailPageParams() {
 beforeEach(() => {
   cleanup()
   navigationState.pushes.length = 0
-  supabaseMock.setUser({ id: 'test-user' })
+  neonMock.setUser({ id: 'test-user' })
 })
 
 afterEach(() => {
@@ -302,7 +302,7 @@ describe('auth gates redirect when signed out', () => {
   // library gate on `activeLanguage` first (null when signed out) and stay
   // inert in this harness — their redirect flow is covered by Playwright.
   it.each(['chat', 'profile'])('%s → /auth', async (page) => {
-    supabaseMock.setUser(null)
+    neonMock.setUser(null)
     const pages: Record<string, ReactElement> = {
       chat: <ChatPage />,
       history: <HistoryPage />,

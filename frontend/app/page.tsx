@@ -15,7 +15,7 @@ import {
   VolumeXIcon,
 } from 'lucide-react'
 
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { BACKEND_URL } from '@/lib/api'
 import { DEFAULT_LANGUAGE, languageName } from '@/lib/languages'
 import type { ChatDataTypes, PanelInstance } from '@/lib/panel-events'
@@ -130,13 +130,13 @@ function ChatPageContent() {
     gateRunRef.current = true
     void (async () => {
       try {
-        const { data, error } = await supabase.auth.getUser()
-        const user = data?.user
+        const { data, error } = await neon.auth.getSession()
+        const user = data?.user ?? null
         if (error || !user) {
           router.push('/auth')
           return
         }
-        const { data: profile, error: profileError } = await supabase
+        const { data: profile, error: profileError } = await neon
           .from('profiles')
           .select('target_language, onboarded_at')
           .eq('id', user.id)
@@ -212,16 +212,15 @@ function ChatView({
         // `sessionId` (passed by `sendMessage`) into the body. Runs at request
         // time only, never during render.
         prepareSendMessagesRequest: async ({ messages, body }) => {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession()
-          if (!session?.access_token) {
+          const { data } = await neon.auth.getSession()
+          const session = data?.session ?? null
+          if (!session?.token) {
             throw new Error('Your session has expired. Please sign in again.')
           }
           const options = (body ?? {}) as { sessionId?: string }
           return {
             body: { messages: messages as VocaUIMessage[], sessionId: options.sessionId },
-            headers: { Authorization: `Bearer ${session.access_token}` },
+            headers: { Authorization: `Bearer ${session.token}` },
           }
         },
       }),
@@ -373,15 +372,14 @@ function ChatView({
   async function activeSessionId(): Promise<string> {
     const cached = sessionIdRef.current
     if (cached) return cached
-    const {
-      data: { session },
-    } = await supabase.auth.getSession()
-    if (!session?.access_token) {
+    const { data: authData } = await neon.auth.getSession()
+    const session = authData?.session ?? null
+    if (!session?.token) {
       throw new Error('Your session has expired. Please sign in again.')
     }
     const response = await fetch(`${BACKEND_URL}/sessions/start`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${session.access_token}` },
+      headers: { Authorization: `Bearer ${session.token}` },
     })
     if (!response.ok) throw new Error('Failed to start a session')
     const data = (await response.json()) as { session_id: string; greeting?: string | null }
@@ -423,7 +421,7 @@ function ChatView({
     let cancelled = false
     void (async () => {
       try {
-        const { data: sessionRow } = await supabase
+        const { data: sessionRow } = await neon
           .from('sessions')
           .select('id, status')
           .eq('id', continueSessionId)
@@ -437,7 +435,7 @@ function ChatView({
           })
           return
         }
-        const { data: transcript } = await supabase
+        const { data: transcript } = await neon
           .from('transcripts')
           .select('speaker, text, payload')
           .eq('session_id', sessionRow.id)
@@ -571,13 +569,12 @@ function ChatView({
       setMessages([])
       setInput('')
       setPanelUi({ seq: -1 })
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
+      const { data: authData } = await neon.auth.getSession()
+      const session = authData?.session ?? null
       const response = await fetch(`${BACKEND_URL}/sessions/end`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${session?.access_token}`,
+          Authorization: `Bearer ${session?.token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ session_id: currentSessionId }),

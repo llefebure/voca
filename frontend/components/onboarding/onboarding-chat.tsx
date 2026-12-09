@@ -11,7 +11,7 @@ import {
   VolumeXIcon,
 } from 'lucide-react'
 
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { languageName } from '@/lib/languages'
 import { BACKEND_URL } from '@/lib/api'
 import type { ChatDataTypes } from '@/lib/panel-events'
@@ -94,16 +94,15 @@ export function OnboardingChat({
         // Same request shape as the main chat: a fresh auth header per request
         // and the fixed onboarding session id merged into the body.
         prepareSendMessagesRequest: async ({ messages, body }) => {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession()
-          if (!session?.access_token) {
+          const { data } = await neon.auth.getSession()
+          const session = data?.session ?? null
+          if (!session?.token) {
             throw new Error('Your session has expired. Please sign in again.')
           }
           const options = (body ?? {}) as { sessionId?: string }
           return {
             body: { messages: messages as OnboardingUIMessage[], sessionId: options.sessionId },
-            headers: { Authorization: `Bearer ${session.access_token}` },
+            headers: { Authorization: `Bearer ${session.token}` },
           }
         },
       }),
@@ -127,7 +126,7 @@ export function OnboardingChat({
     let cancelled = false
     void (async () => {
       try {
-        const { data: transcript } = await supabase
+        const { data: transcript } = await neon
           .from('transcripts')
           .select('speaker, text, payload')
           .eq('session_id', sessionId)
@@ -262,11 +261,12 @@ export function OnboardingChat({
   // missed conclusion must not strand the learner outside the app.
   const handleStartChatting = React.useCallback(async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data } = await neon.auth.getSession()
+      const session = data?.session ?? null
       await fetch(`${BACKEND_URL}/sessions/end`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${session?.access_token}`,
+          Authorization: `Bearer ${session?.token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ session_id: sessionId }),

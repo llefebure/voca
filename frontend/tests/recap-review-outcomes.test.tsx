@@ -20,10 +20,10 @@ const recap = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({
+    neon: createNeonMock({
       tables: {
         sessions: { single: { recap: recap.value, user_id: 'test-user' } },
       },

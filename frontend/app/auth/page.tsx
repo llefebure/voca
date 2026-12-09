@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { supabase } from '@/lib/supabase'
+import { neon } from '@/lib/neon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,13 +22,13 @@ export default function AuthPage() {
 
     try {
       if (mode === 'signin') {
-        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        const { error } = await neon.auth.signIn.email({ email, password })
         if (error) throw error
         // Existing users are onboarded (or the chat gate funnels a pending
         // one into their guided conversation).
         router.push('/')
       } else {
-        const { error } = await supabase.auth.signUp({ email, password })
+        const { error } = await neon.auth.signUp.email({ email, password, name: '' })
         if (error) throw error
         // Deterministic first-run entry: straight to the language picker —
         // do not route through / and race the chat gate's redirect there.

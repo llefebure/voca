@@ -1,9 +1,8 @@
-import { createClient } from '@neon/neon-js/supabase'
+import { createClient } from '@neon/neon-js'
 
 /**
- * The browser's Supabase-compatible Neon client: auth methods
- * (`signInWithPassword`, `getUser`, …) and `from()` queries keep their shapes
- * (Neon's Managed Better Auth + PostgREST-compatible Data API behind it).
+ * The browser's native Neon client: Better Auth's `auth` API plus the
+ * PostgREST-compatible Data API through `from()`.
  *
  * `NEXT_PUBLIC_NEON_URL` is the base URL `@neon/neon-js` derives both service
  * URLs from: the host and database of the project's connection string over
@@ -19,9 +18,16 @@ import { createClient } from '@neon/neon-js/supabase'
  * must carry ≥3 dot-separated labels.)
  */
 
-type NeonSupabaseClient = ReturnType<typeof createClient>
+// Keep the return type on the vanilla adapter. The package's React entry has
+// the same function name; resolving the one-string overload explicitly keeps
+// `useSession` a subscribable atom rather than a React hook.
+function buildNativeClient(url: string) {
+  return createClient(url)
+}
 
-function buildNeonSupabaseClient(): NeonSupabaseClient {
+type NeonClient = ReturnType<typeof buildNativeClient>
+
+function buildNeonClient(): NeonClient {
   const neonUrl = process.env.NEXT_PUBLIC_NEON_URL
   if (!neonUrl) {
     const missing = () => {
@@ -29,11 +35,11 @@ function buildNeonSupabaseClient(): NeonSupabaseClient {
         'NEXT_PUBLIC_NEON_URL is not set — the Neon client needs it (from .env.local / the deploy environment); the data/auth client is unusable without it.',
       )
     }
-    return new Proxy({} as NeonSupabaseClient, {
+    return new Proxy({} as NeonClient, {
       get: () => missing,
     })
   }
-  return createClient(neonUrl)
+  return buildNativeClient(neonUrl)
 }
 
-export const supabase: NeonSupabaseClient = buildNeonSupabaseClient()
+export const neon: NeonClient = buildNeonClient()

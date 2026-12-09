@@ -24,10 +24,10 @@ vi.stubGlobal(
   }),
 )
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({
+    neon: createNeonMock({
       tables: {
         profiles: { maybeSingle: { id: 'test-user', target_language: 'es' } },
         user_languages: { select: [{ language: 'es', last_practiced_at: '2026-03-01T10:00:00Z' }] },

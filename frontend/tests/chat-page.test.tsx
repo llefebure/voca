@@ -27,10 +27,10 @@ const seed = vi.hoisted(() => ({
   ],
 }))
 
-vi.mock('@/lib/supabase', async () => {
-  const { createSupabaseMock } = await import('./helpers/supabase-mock')
+vi.mock('@/lib/neon', async () => {
+  const { createNeonMock } = await import('./helpers/neon-mock')
   return {
-    supabase: createSupabaseMock({
+    neon: createNeonMock({
       tables: {
         profiles: { maybeSingle: () => seed.profile },
         user_languages: { select: () => seed.languages },
