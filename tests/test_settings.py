@@ -23,6 +23,7 @@ OPTIONAL_ENV_VARS = (
     "NEON_DATA_API_URL",
     "LLM_MODEL",
     "LLM_BASE_URL",
+    "OLLAMA_API_KEY",
     "VOCA_LLM_LOG",
     "VOCA_FRONTEND_URLS",
     "LOGFIRE_SERVICE_NAME",
@@ -74,8 +75,9 @@ def test_missing_neon_auth_urls_raise(monkeypatch):
 def test_optional_defaults(bare_settings):
     assert bare_settings.database_url_unpooled is None
     assert bare_settings.neon_data_api_url is None
-    assert bare_settings.llm_model == "gemma4:31b-cloud"
-    assert bare_settings.llm_base_url == "http://localhost:11434/v1"
+    assert bare_settings.llm_model == "gemma4:31b"
+    assert bare_settings.llm_base_url == "https://ollama.com/v1"
+    assert bare_settings.ollama_api_key is None
     assert bare_settings.llm_log_requests is False
     assert bare_settings.logfire_service_name == "voca-backend"
 
@@ -124,6 +126,14 @@ def test_llm_env_aliases(monkeypatch):
     settings = Settings()
     assert settings.llm_model == "other-model"
     assert settings.llm_base_url == "http://other-host/v1"
+
+
+def test_ollama_api_key_env_alias_is_secret(monkeypatch):
+    monkeypatch.setenv("OLLAMA_API_KEY", "test-secret")
+    settings = Settings()
+    assert settings.ollama_api_key is not None
+    assert settings.ollama_api_key.get_secret_value() == "test-secret"
+    assert "test-secret" not in repr(settings)
 
 
 # --- script drift guard --------------------------------------------------------------

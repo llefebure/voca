@@ -49,7 +49,7 @@ asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 addopts = "-m 'not integration'"
 markers = [
-  "integration: needs a running Ollama server with real models (opt-in via `uv run task test:all`)",
+  "integration: needs OLLAMA_API_KEY and live Ollama Cloud access (opt-in via `uv run task test:all`)",
 ]
 
 [dependency-groups]

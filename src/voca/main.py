@@ -68,7 +68,7 @@ from voca.db.user_languages import (
 from voca.services import tts_assets
 from voca.services.auth import TransientAuthError, verify_token
 from voca.services.languages import DEFAULT_LANGUAGE, is_supported_language
-from voca.services.llm import LLM_BASE_URL, voca_model
+from voca.services.llm import voca_model
 from voca.services.memory import shutdown_tutor_memory, startup_tutor_memory
 from voca.services.srs import VOCA_RATING_MAP, new_card_state
 from voca.services.telemetry import configure_telemetry
@@ -557,13 +557,26 @@ async def health():
 
 @app.get("/ollama/health")
 async def ollama_health():
-    """Report whether the local Ollama OpenAI-compatible server is reachable."""
+    """Report whether the configured Ollama Cloud OpenAI-compatible API is reachable."""
+    settings = get_settings()
+    headers: dict[str, str] = {}
+    if settings.ollama_api_key is not None:
+        headers["Authorization"] = f"Bearer {settings.ollama_api_key.get_secret_value()}"
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.get(f"{LLM_BASE_URL.rstrip('/')}/models", timeout=2.0)
-            return {"status": "ok", "ollama_reachable": response.status_code < 500}
-    except Exception as exc:
-        return {"status": "error", "message": str(exc)}
+            response = await client.get(
+                f"{settings.llm_base_url.rstrip('/')}/models",
+                headers=headers,
+                timeout=2.0,
+            )
+            reachable = 200 <= response.status_code < 300
+            return {
+                "status": "ok" if reachable else "error",
+                "ollama_reachable": reachable,
+            }
+    except Exception:
+        # Do not reflect request/exception text: either can contain credentials.
+        return {"status": "error", "message": "Ollama Cloud health check failed"}
 
 
 @app.get("/sessions", response_model=SessionListResponse)

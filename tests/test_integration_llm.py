@@ -1,8 +1,8 @@
-"""Live-LLM integration tests — opt-in only (needs the Ollama server + gemma4:31b-cloud).
+"""Live-LLM integration tests — opt-in only (needs OLLAMA_API_KEY + Ollama Cloud).
 
 Excluded from the default run via `-m "not integration"` (see pyproject).
 Run with: `uv run task test:all`. Every agent shares one model lane
-(`gemma4:31b-cloud`): these tests pin down schema adherence, tool-call behavior
+(`gemma4:31b`): these tests pin down schema adherence, tool-call behavior
 (the tutor's `show_panel` canvas calls), and the FSRS rubric end-to-end.
 """
 
@@ -45,6 +45,20 @@ async def test_tutor_replies_in_spanish():
     assert result.output.strip()
     # TTS-optimized tutor turns should stay short.
     assert len(result.output) < 2000
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_tutor_streams_non_empty_text_deltas():
+    """The real cloud path streams incremental text through run_stream."""
+    async with tutor_agent.run_stream(
+        "Hola, ¿qué tal? Preséntate en una frase corta.", deps=tutor_deps()
+    ) as result:
+        deltas = [delta async for delta in result.stream_text(delta=True)]
+
+    assert deltas, "streaming must yield at least one delta"
+    assert any(delta.strip() for delta in deltas)
+    assert "".join(deltas).strip()
 
 
 @pytest.mark.integration

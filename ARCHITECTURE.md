@@ -20,9 +20,10 @@ helps, the tutor emits tool events (`show_panel`/`hide_panel`) that a canvas pan
 renders; panel state persists in `transcripts.payload` so a restore simply replays it. Each
 supported language gets a guided onboarding conversation that seeds a per-learner memory notebook,
 and at session end an analyst grades recall against the FSRS rubric, harvests new review cards, and
-writes the recap. The backend is FastAPI + `pydantic-ai` on a single LLM lane (Ollama); the
-frontend is Next.js; all identity and app data live in Postgres on Neon with Managed Better Auth —
-the backend reaches it over direct Postgres, the browser only through Neon's Data API under RLS.
+writes the recap. The backend is FastAPI + `pydantic-ai` on a single LLM lane (direct Ollama
+Cloud); the frontend is Next.js; all identity and app data live in Postgres on Neon with Managed
+Better Auth — the backend reaches it over direct Postgres, the browser only through Neon's Data
+API under RLS.
 
 ## Principles
 
@@ -35,7 +36,7 @@ the backend reaches it over direct Postgres, the browser only through Neon's Dat
 
 ### 2. One model lane
 
-- **Rule:** Every agent — tutor, onboarding, session-end analyst, translator — is constructed with `model=voca_model` from `voca.services.llm`, which resolves the single model setting via `voca.settings`. No agent picks its own model or model settings (stay at defaults; perf concerns are raised from real use, not pre-tuned).
+- **Rule:** Every agent — tutor, onboarding, session-end analyst, translator — is constructed with `model=voca_model` from `voca.services.llm`, which resolves the single model setting via `voca.settings` and serves the lane from direct Ollama Cloud. No agent picks its own model or model settings (stay at defaults; perf concerns are raised from real use, not pre-tuned).
 - **Why:** One point where model choice lives; no per-agent divergence; offline agent tests can assume one lane.
 - **Where it shows up:** `src/voca/services/llm.py`; the four construction sites (`src/voca/agents/*.py`, and `/translate` in `src/voca/main.py`) — `voca_model` is the one symbol a search enumerates completely. Related but separate: speech synthesis has its own one-speech-model lane — browser-side now (`phonon-tts`, `frontend/lib/phonon-tts.ts`; the one multilingual checkpoint streams from a private Neon bucket through the backend's `/tts/assets` routes; voice = per-language default in `lib/languages.ts`).
 - **A conflict looks like:** an `Agent(...)` with a model other than `voca_model`, or a per-feature model override knob.
@@ -49,10 +50,10 @@ the backend reaches it over direct Postgres, the browser only through Neon's Dat
 
 ### 4. Deterministic by default
 
-- **Rule:** The offline test suite (`test`) is fully offline and deterministic — green without Ollama or Neon; anything reaching a live service sits behind the `integration` marker and runs only by explicit opt-in (`test:all`). The frontend mirrors this (Vitest with mocked Neon client/backend fetch; the browser smoke suite is explicitly not part of the gate).
+- **Rule:** The offline test suite (`test`) is fully offline and deterministic — green without network/Ollama Cloud or Neon; anything reaching a live service sits behind the `integration` marker and runs only by explicit opt-in (`test:all`). The frontend mirrors this (Vitest with mocked Neon client/backend fetch; the browser smoke suite is explicitly not part of the gate).
 - **Why:** Agents iterate constantly and need always-green hermetic gates; env-dependent defaults lie. Live behavior gets explicit opt-in where it is visible and cheap to rerun.
 - **Where it shows up:** `pyproject.toml` (`addopts`, `integration` marker), `tests/conftest.py` (offline fakes at the `voca.db.engine` seam, stubbed JWT verifier, TestModel), `tests/test_integration_llm.py`, `frontend/tests/helpers/`.
-- **A conflict looks like:** a default-gate test that dials Ollama/Neon, or live behavior creeping out of the marker without an owner call.
+- **A conflict looks like:** a default-gate test that dials Ollama Cloud/Neon, or live behavior creeping out of the marker without an owner call.
 
 ### 5. Schema changes only through migrations
 

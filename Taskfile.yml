@@ -171,7 +171,8 @@ tasks:
       - uv run pytest {{.CLI_ARGS}}
 
   test:all:
-    desc: Run every test, including live-LLM integration tests (needs Ollama running locally)
+    desc: Run every test, including live-LLM integration tests (needs OLLAMA_API_KEY and live Ollama Cloud access)
+    dotenv: ['src/voca/.env']
     env:
       DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
       DATABASE_URL_UNPOOLED: postgresql://dummy:dummy@localhost:5432/dummy
