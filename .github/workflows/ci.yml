@@ -73,3 +73,9 @@ jobs:
 
       - name: Unit tests
         run: npm run test
+
+      # next build (Turbopack, the default) stalls on phonon-tts's inline
+      # worker graph, so the default production build is webpack — this gate
+      # keeps "the required checks are green" from hiding "the build hangs".
+      - name: Production build
+        run: npm run build
