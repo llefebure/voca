@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // content-type/length passthrough — while clearing the cookie on a 401.
 import { GET as proxyGET } from '@/app/api/tts-assets/[...key]/route'
 import { POST as gatePOST } from '@/app/api/tts-gate/route'
-import { BACKEND_URL } from '@/lib/api'
+import { BACKEND_URL } from '@/lib/backend-url'
 
 const COOKIE_ATTRS = 'Path=/api/tts-assets; HttpOnly; Secure; SameSite=Lax; Max-Age=840'
 const CLEAR_COOKIE = 'voca_tts=; Path=/api/tts-assets; HttpOnly; Secure; SameSite=Lax; Max-Age=0'

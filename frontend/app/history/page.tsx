@@ -16,7 +16,7 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from '@/components/ui/pagination'
-import { BACKEND_URL } from '@/lib/api'
+import { API_BASE } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 // The backend's own default page (cap 100); one click of next refetches.
@@ -58,7 +58,7 @@ export default function HistoryPage() {
           limit: String(PAGE_SIZE),
           offset: String(offset),
         })
-        const response = await fetch(`${BACKEND_URL}/sessions?${params}`, {
+        const response = await fetch(`${API_BASE}/sessions?${params}`, {
           headers: {
             'Authorization': `Bearer ${session.token}`
           }

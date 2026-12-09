@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 
 import { neon } from '@/lib/neon'
-import { BACKEND_URL } from '@/lib/api'
+import { API_BASE } from '@/lib/api'
 import { DEFAULT_LANGUAGE, languageName } from '@/lib/languages'
 import type { ChatDataTypes, PanelInstance } from '@/lib/panel-events'
 import { cleanEscapedText } from '@/lib/panel-events'
@@ -377,7 +377,7 @@ function ChatView({
     if (!session?.token) {
       throw new Error('Your session has expired. Please sign in again.')
     }
-    const response = await fetch(`${BACKEND_URL}/sessions/start`, {
+    const response = await fetch(`${API_BASE}/sessions/start`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session.token}` },
     })
@@ -526,9 +526,17 @@ function ChatView({
   function handleTranslate(text: string) {
     void (async () => {
       try {
-        const response = await fetch(`${BACKEND_URL}/translate`, {
+        const { data: authData } = await neon.auth.getSession()
+        const session = authData?.session ?? null
+        if (!session?.token) {
+          throw new Error('Your session has expired. Please sign in again.')
+        }
+        const response = await fetch(`${API_BASE}/translate`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
           body: JSON.stringify({ text, source_lang: targetLanguage, target_lang: 'en' }),
         })
         if (!response.ok) throw new Error('Translation failed')
@@ -571,7 +579,7 @@ function ChatView({
       setPanelUi({ seq: -1 })
       const { data: authData } = await neon.auth.getSession()
       const session = authData?.session ?? null
-      const response = await fetch(`${BACKEND_URL}/sessions/end`, {
+      const response = await fetch(`${API_BASE}/sessions/end`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session?.token}`,

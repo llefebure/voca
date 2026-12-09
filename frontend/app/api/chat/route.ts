@@ -4,7 +4,7 @@ import {
   type UIMessageStreamWriter,
 } from 'ai'
 
-import { BACKEND_URL } from '@/lib/api'
+import { BACKEND_URL } from '@/lib/backend-url'
 import type { ChatDataTypes } from '@/lib/panel-events'
 import type { UIMessage } from 'ai'
 

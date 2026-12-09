@@ -28,6 +28,18 @@ tasks:
     cmds:
       - uv run python scripts/hosted_migrate.py production
 
+  production:tts-assets:seed:
+    desc: Provision the production TTS bucket and seed the three checkpoint files (idempotent)
+    cmds:
+      - uv run python scripts/hosted_tts_seed.py production
+
+  production:deploy:
+    desc: Migrate production, seed its TTS bucket, and deploy to Vercel production
+    cmds:
+      - task: production:migrate
+      - task: production:tts-assets:seed
+      - npx --yes vercel@latest deploy --prod --yes
+
   dev-branch:reset:
     desc: Rebuild the shared dev Neon branch from production (checkout --create, migrate, seed user, print connection info)
     cmds:

@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { useRouter } from 'next/navigation'
 import { LanguagesIcon, ChevronRight, CheckCircle } from 'lucide-react'
 import { toast } from '@/components/ui/toast'
-import { BACKEND_URL } from '@/lib/api'
+import { API_BASE } from '@/lib/api'
 import { SUPPORTED_LANGUAGES, UPCOMING_LANGUAGES } from '@/lib/languages'
 import { useLanguage } from '@/components/language-context'
 import {
@@ -61,7 +61,7 @@ export default function OnboardingPage() {
         // from the add-flow) and never creates one. 404 = nothing open →
         // the picker (also where completed users land to add a language).
         const session = authData?.session ?? null
-        const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+        const response = await fetch(`${API_BASE}/onboarding/start`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${session?.token}`,
@@ -92,7 +92,7 @@ export default function OnboardingPage() {
     try {
       const { data: authData } = await neon.auth.getSession()
       const session = authData?.session ?? null
-      const response = await fetch(`${BACKEND_URL}/onboarding/start`, {
+      const response = await fetch(`${API_BASE}/onboarding/start`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session?.token}`,

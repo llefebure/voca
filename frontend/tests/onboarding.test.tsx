@@ -229,7 +229,7 @@ describe('language pick (/onboarding)', () => {
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/onboarding/start'),
+        expect.stringContaining('/api/backend/onboarding/start'),
         expect.objectContaining({ method: 'POST' }),
       )
     })

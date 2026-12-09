@@ -622,13 +622,27 @@ async def test_end_session_rejects_already_ended_without_rerunning_agents(
 
 
 @pytest.mark.asyncio
+async def test_translate_requires_a_verified_user(client, monkeypatch):
+    async def fail_run(_prompt, **_kwargs):
+        raise AssertionError("translator ran without a verified user")
+
+    monkeypatch.setattr(voca_main.translator_agent, "run", fail_run)
+    response = await client.post(
+        "/translate", json={"text": "hola", "source_lang": "es", "target_lang": "en"}
+    )
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_translate_uses_the_model(client, monkeypatch):
     async def fake_run(_prompt, **_kwargs):
         return type("R", (), {"output": "Hello"})()
 
     monkeypatch.setattr(voca_main.translator_agent, "run", fake_run)
     response = await client.post(
-        "/translate", json={"text": "hola", "source_lang": "es", "target_lang": "en"}
+        "/translate",
+        json={"text": "hola", "source_lang": "es", "target_lang": "en"},
+        headers=AUTH,
     )
     assert response.status_code == 200
     assert response.json() == {"translation": "Hello"}

@@ -83,6 +83,9 @@ build/
 .env.production.local
 *.env
 
+# Vercel (local project link + build output)
+.vercel/
+
 # Supabase
 # Ignore local Supabase env files
 supabase/.env

@@ -89,7 +89,7 @@ describe('History pagination', () => {
     await renderHistory()
     expect(await screen.findByText('Completed')).toBeVisible()
     const lastUrl = seed.fetchUrls[seed.fetchUrls.length - 1]
-    expect(lastUrl).toContain('/sessions?')
+    expect(lastUrl).toContain('/api/backend/sessions?')
     expect(lastUrl).toContain('language=es')
     expect(lastUrl).toContain('limit=50')
     expect(lastUrl).toContain('offset=0')

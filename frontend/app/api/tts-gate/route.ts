@@ -1,4 +1,4 @@
-import { BACKEND_URL } from '@/lib/api'
+import { BACKEND_URL } from '@/lib/backend-url'
 
 // The same-origin cookie authorizing /api/tts-assets requests. It carries the
 // Neon Auth access token just long enough to serve the checkpoint files: the

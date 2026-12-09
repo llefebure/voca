@@ -1,6 +1,7 @@
-// Central configuration for where Voca's services live.
-// Speech synthesis config lives in `lib/languages.ts` + `lib/phonon-tts.ts`.
-
-/** FastAPI backend, reachable from the browser (CORS allows the Next.js origin). */
-export const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000"
+// Browser-side API configuration.
+//
+// The FastAPI backend is a private Vercel service (no public rewrite), so the
+// browser calls the same-origin Next.js proxy at `/api/backend/*`; that route
+// handler forwards to the backend over the service binding. Server-side
+// callers (the API routes) use `lib/backend-url.ts` instead.
+export const API_BASE = "/api/backend"
