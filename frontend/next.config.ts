@@ -8,7 +8,9 @@ const nextConfig: NextConfig = {
     // builds only spawn their worker threads when the page is isolated. The
     // model files are same-origin (the cookie-gated /api/tts-assets proxy) and
     // the voice files are public, CORS-verified huggingface.co fetches — both
-    // pass require-corp as cors-mode fetches without credentials.
+    // pass require-corp as cors-mode fetches without credentials. If a future
+    // cross-origin embed ever stalls here, the alternative is a COEP
+    // `credentialless` carve-out.
     return [
       {
         source: '/:path*',
