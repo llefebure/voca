@@ -124,6 +124,15 @@ describe('/api/backend proxy', () => {
     expect(upstreams).toHaveLength(0)
   })
 
+  it('refuses inherited object-property paths without calling the backend', async () => {
+    for (const path of ['constructor', 'toString', '__proto__']) {
+      const response = await GET(request(path), context([path]))
+
+      expect(response.status).toBe(404)
+    }
+    expect(upstreams).toHaveLength(0)
+  })
+
   it('answers 502 when the backend is unreachable', async () => {
     failFetch = true
 

@@ -21,7 +21,10 @@ function backendUrl(path: string[], search: string): string {
 
 async function proxy(request: Request, context: RouteContext): Promise<Response> {
   const { path } = await context.params
-  const methods = ALLOWED_ROUTES[path.join('/')]
+  const route = path.join('/')
+  const methods = Object.prototype.hasOwnProperty.call(ALLOWED_ROUTES, route)
+    ? ALLOWED_ROUTES[route]
+    : undefined
   if (!methods?.has(request.method)) {
     return Response.json({ error: 'Not found' }, { status: 404 })
   }
