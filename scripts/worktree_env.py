@@ -19,15 +19,18 @@ checkout from the linked branch:
   DATABASE_URL_UNPOOLED (migrations/admin) + NEON_AUTH_BASE_URL/NEON_AUTH_JWKS_URL
   (JWT verification) + NEON_DATA_API_URL + NEON_BRANCH + frontend CORS ports
   + the branch-scoped AWS_* object-storage connection (when the bucket is
-  deployed)
+  deployed) + the preserved OLLAMA_API_KEY local secret
   ``frontend/.env.local`` -> NEXT_PUBLIC_NEON_URL (https://<host>/<db>, the
   `@neon/neon-js/supabase` base URL) + NEXT_PUBLIC_BACKEND_URL
   ``.worktree.env``      -> FRONTEND_PORT / BACKEND_PORT / NEON_BRANCH
 
-Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present in
-``src/voca/.env``. Defaults when those lines are absent
+Preserved across runs: the exact ``OLLAMA_API_KEY`` local secret (never
+fetched from Neon or printed) plus any ``LLM_*`` / ``LOGFIRE_*`` lines already
+present in ``src/voca/.env``. Defaults when those lines are absent
 come from ``voca.settings``'s ``ENV_DEFAULTS``. Connection strings and keys
-never leave the env files (this script logs URLs and port numbers only).
+never leave the env files (this script logs URLs and port numbers only). A
+newly created worktree has no key to preserve, so the developer must supply
+``OLLAMA_API_KEY`` there once; subsequent syncs keep it.
 
 Usage (all paths relative to the repo root whose env files are written):
 
@@ -91,7 +94,9 @@ REQUIRED_BACKEND_KEYS = (
     "NEON_DATA_API_URL",
 )
 
-# Keys kept from an existing src/voca/.env across syncs.
+# Keys kept from an existing src/voca/.env across syncs. OLLAMA_API_KEY is an
+# exact local/deployment secret, never a generated public default.
+PRESERVE_KEYS = ("OLLAMA_API_KEY",)
 PRESERVE_PREFIXES = ("LLM_", "LOGFIRE_")
 
 LLM_ENV_DEFAULTS: dict[str, str] = {k: v for k, v in ENV_DEFAULTS.items() if k.startswith("LLM_")}
@@ -275,7 +280,7 @@ def write_env_files(
     preserved = {
         k: v
         for k, v in read_kv(ENV_PATH).items()
-        if any(k.startswith(p) for p in PRESERVE_PREFIXES)
+        if k in PRESERVE_KEYS or any(k.startswith(p) for p in PRESERVE_PREFIXES)
     }
     backend_env: list[tuple[str, str]] = [
         ("DATABASE_URL", neon_env["DATABASE_URL"]),
@@ -305,10 +310,13 @@ def write_env_files(
         *((k, v) for k, v in [("NEON_BRANCH_ID", neon_env.get("NEON_BRANCH_ID", ""))] if v),
         *((k, preserved.get(k, default)) for k, default in LLM_ENV_DEFAULTS.items()),
         *((k, preserved.get(k, default)) for k, default in LOGFIRE_ENV_DEFAULTS.items()),
+        *((k, preserved[k]) for k in PRESERVE_KEYS if k in preserved),
         *(
             (k, v)
             for k, v in preserved.items()
-            if k not in LLM_ENV_DEFAULTS and k not in LOGFIRE_ENV_DEFAULTS
+            if k not in LLM_ENV_DEFAULTS
+            and k not in LOGFIRE_ENV_DEFAULTS
+            and k not in PRESERVE_KEYS
         ),
     ]
     write_kv(ENV_PATH, backend_env)
