@@ -25,8 +25,7 @@ checkout from the linked branch:
   ``.worktree.env``      -> FRONTEND_PORT / BACKEND_PORT / NEON_BRANCH
 
 Preserved across runs: any ``LLM_*`` / ``LOGFIRE_*`` lines already present in
-``src/voca/.env``, and any ``TTS_*`` lines in ``frontend/.env.local``
-(worktree-independent user overrides). Defaults when those lines are absent
+``src/voca/.env``. Defaults when those lines are absent
 come from ``voca.settings``'s ``ENV_DEFAULTS``. Connection strings and keys
 never leave the env files (this script logs URLs and port numbers only).
 
@@ -314,15 +313,11 @@ def write_env_files(
     ]
     write_kv(ENV_PATH, backend_env)
 
-    frontend_preserved = {
-        k: v for k, v in read_kv(FRONTEND_ENV_PATH).items() if k.startswith("TTS_")
-    }
     write_kv(
         FRONTEND_ENV_PATH,
         [
             ("NEXT_PUBLIC_NEON_URL", neon_public_base_url(neon_env["DATABASE_URL"])),
             ("NEXT_PUBLIC_BACKEND_URL", f"http://localhost:{backend_port}"),
-            *sorted(frontend_preserved.items()),
         ],
     )
 
