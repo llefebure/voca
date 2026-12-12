@@ -275,7 +275,9 @@ function ChatView({
     let seq = 0
     for (const { part } of entries) {
       if (part.type === 'data-panel_shown') {
-        const panel = cleanEscapedText(part.data.panel)
+        const raw = part.data?.panel
+        if (!raw || typeof raw !== 'object') continue // malformed/legacy payload
+        const panel = cleanEscapedText(raw)
         if (typeof panel.markdown !== 'string') continue // legacy content shapes: skip
         const existingIndex = indexOf.get(panel.id)
         if (existingIndex === undefined) {
@@ -633,11 +635,16 @@ function ChatView({
           full rectangle (divider line between them). The pane is additive
           (tabs per artifact) and folds to a rail at the user's or the tutor's
           request. */}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row"
+        data-testid="chat-split"
+      >
         {/* One stable chat pane in every state (empty, ordinary chat, and
             chat-with-panel): the panel is a conditional sibling, never a
-            different tree position for the thread. */}
-        <div className="flex min-h-0 flex-1 flex-col px-8">
+            different tree position for the thread. min-w-0 is load-bearing:
+            without it this flex item's automatic min-width is its min-content
+            width, so wide chat content pushes the fixed panel offscreen. */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col px-8" data-testid="chat-pane">
           {messages.length === 0 && !hasPanels ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -656,9 +663,12 @@ function ChatView({
         </div>
         {hasPanels && (
           <div
+            data-testid="panel-slot"
             className={cn(
-              'flex w-full shrink-0 flex-col border-t md:h-full md:border-t-0 md:border-l',
-              panelCollapsed ? 'w-11' : 'w-full md:w-[420px]',
+              'flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-hidden border-t md:h-full md:border-t-0 md:border-l',
+              panelCollapsed
+                ? 'h-12 md:w-12' // below md: full-width short bar; md+: slim rail
+                : 'max-h-[45%] md:max-h-none md:w-[clamp(280px,35%,420px)]',
             )}
           >
             <PanelPane
@@ -805,7 +815,7 @@ function MessageThread({
     })
     .filter(Boolean)
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <MessageScrollerProvider autoScroll>
         <MessageScroller>
           <MessageScrollerViewport>

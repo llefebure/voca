@@ -89,13 +89,27 @@ describe('PanelPane (expanded)', () => {
 })
 
 describe('PanelPane (collapsed)', () => {
-  it('folds to a rail labeled with the focused artifact; clicking reopens', () => {
+  it('folds to a responsive, accessible rail labeled with the focused artifact; clicking reopens', () => {
     const props = baseProps()
-    render(<PanelPane panels={[menuPanel()]} {...props} collapsed />)
-    expect(screen.getByTestId('panel-rail')).toBeVisible()
+    render(
+      <PanelPane
+        panels={[
+          menuPanel(),
+          { id: 'panel-b', title: 'El cuento', markdown: 'Había una vez…' },
+        ]}
+        {...props}
+        collapsed
+      />,
+    )
+    const rail = screen.getByTestId('panel-rail')
+    expect(rail).toBeVisible()
+    // Horizontal full-width bar below md; 48px vertical rail at md+.
+    expect(rail).toHaveClass('h-full', 'w-full', 'flex-row', 'md:w-12', 'md:flex-col')
+    expect(rail).toHaveAccessibleName('Reopen panel')
+    expect(rail).toHaveAttribute('title', 'Reopen panel')
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.getByText(/Carta del día/)).toBeVisible()
-    fireEvent.click(screen.getByTestId('panel-rail'))
+    expect(screen.getByText(/Carta del día \(2\)/)).toBeVisible()
+    fireEvent.click(rail)
     expect(props.onToggleCollapse).toHaveBeenCalledTimes(1)
   })
 })
