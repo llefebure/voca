@@ -49,5 +49,13 @@ export default defineConfig({
       use: { storageState: 'e2e/.auth/user.json' },
       dependencies: ['setup'],
     },
+    {
+      // Responsive chat/panel layout regression (issue #43) with an
+      // intercepted synthetic panel stream; no live LLM.
+      name: 'chat-panel',
+      testMatch: /chat-panel\.spec\.mjs/,
+      use: { storageState: 'e2e/.auth/user.json' },
+      dependencies: ['setup'],
+    },
   ],
 })
