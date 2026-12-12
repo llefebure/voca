@@ -336,7 +336,7 @@ function ChatView({
               </Tooltip>
               {speakingId === message.id ? (
                 <Tooltip>
-                  <TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={stop} />}>
+                  <TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={stop} aria-label="Stop speaking" />}>
                     <SquareIcon />
                   </TooltipTrigger>
                   <TooltipContent>Stop speaking</TooltipContent>
@@ -348,6 +348,7 @@ function ChatView({
                       <Button
                         variant="ghost"
                         size="icon-xs"
+                        aria-label="Replay speech"
                         onClick={() => void speak(message.id, text, targetLanguage)}
                       >
                         <Volume2Icon />
