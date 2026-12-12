@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -25,7 +25,27 @@ const seed = vi.hoisted(() => ({
   languages: [
     { language: 'es', last_practiced_at: '2026-03-05T10:00:00Z', onboarded_at: '2026-03-01T10:00:00Z' },
   ],
+  restoredSession: { id: 'session-restore', status: 'active' },
+  restoredTranscript: [
+    {
+      speaker: 'assistant',
+      text: '',
+      payload: {
+        kind: 'panel_shown',
+        data: {
+          panel: {
+            id: 'restored-panel',
+            title: 'Restored panel',
+            markdown: '# Restaurado',
+          },
+        },
+      },
+    },
+  ],
 }))
+
+// `?session=` drives the only restore path; tests opt in per case.
+const navigation = vi.hoisted(() => ({ search: '' }))
 
 vi.mock('@/lib/neon', async () => {
   const { createNeonMock } = await import('./helpers/neon-mock')
@@ -34,6 +54,8 @@ vi.mock('@/lib/neon', async () => {
       tables: {
         profiles: { maybeSingle: () => seed.profile },
         user_languages: { select: () => seed.languages },
+        sessions: { maybeSingle: () => seed.restoredSession },
+        transcripts: { select: () => seed.restoredTranscript },
       },
     }),
   }
@@ -41,7 +63,10 @@ vi.mock('@/lib/neon', async () => {
 
 vi.mock('next/navigation', async () => {
   const { createNavigationMock } = await import('./helpers/test-navigation')
-  return createNavigationMock('/')
+  return {
+    ...createNavigationMock('/'),
+    useSearchParams: () => new URLSearchParams(navigation.search),
+  }
 })
 
 // Speech is irrelevant to these render contracts; keep the engine out of jsdom.
@@ -79,6 +104,17 @@ vi.mock('@ai-sdk/react', async () => {
   const emit = () => {
     for (const listener of [...listeners]) listener()
   }
+  // Stable identities across renders, like the real useChat callbacks —
+  // restore effects depend on setMessages.
+  const setMessages = (next: ChatMessage[] | ((rows: ChatMessage[]) => ChatMessage[])) => {
+    snapshot = {
+      ...snapshot,
+      messages: typeof next === 'function' ? next(snapshot.messages) : next,
+    }
+    emit()
+  }
+  const sendMessage = vi.fn(async () => {})
+  const stop = vi.fn()
   return {
     __resetChat: (next?: Partial<ChatSnapshot>) => {
       snapshot = { messages: [], status: 'ready', ...next }
@@ -96,17 +132,9 @@ vi.mock('@ai-sdk/react', async () => {
       return {
         messages: current.messages,
         status: current.status,
-        sendMessage: vi.fn(async () => {}),
-        setMessages: vi.fn(
-          (next: ChatMessage[] | ((rows: ChatMessage[]) => ChatMessage[])) => {
-            snapshot = {
-              ...snapshot,
-              messages: typeof next === 'function' ? next(snapshot.messages) : next,
-            }
-            emit()
-          },
-        ),
-        stop: vi.fn(),
+        sendMessage,
+        setMessages,
+        stop,
         error: null,
       }
     },
@@ -138,6 +166,7 @@ function renderChat() {
 
 beforeEach(async () => {
   cleanup()
+  navigation.search = ''
   const chat = await chatMock()
   chat.__resetChat()
 })
@@ -276,6 +305,144 @@ describe('chat thread stability', () => {
     expect(screen.getByText('Welcome back!')).toBeVisible()
     expect(bubbleFor('My answer')).toBe(userBubble)
     expect(bubbleFor('Good try')).toBe(assistantBubble)
+  })
+})
+
+describe('panel layout contracts', () => {
+  const shownPart = (id: string, title: string, markdown: string) => ({
+    type: 'data-panel_shown',
+    id: `panel_shown-${id}`,
+    data: { panel: { id, title, markdown } },
+  })
+
+  it('mounts the first shown panel expanded in the constrained split', async () => {
+    const chat = await chatMock()
+    chat.__resetChat({
+      status: 'ready',
+      messages: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            { type: 'text', text: 'Here is the menu.' },
+            shownPart('menu', 'Carta del día', '**Tacos**'),
+          ],
+        },
+      ],
+    })
+    renderChat()
+
+    expect(await screen.findByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'false')
+    expect(screen.getByText('Carta del día')).toBeVisible()
+    expect(screen.getByText('Tacos')).toBeVisible()
+    expect(screen.getByTestId('panel-collapse')).toBeVisible()
+
+    // The sizing/rail contract: the chat flex item can shrink, residual
+    // overflow is clipped, and the panel slot is responsive at every width.
+    expect(screen.getByTestId('chat-pane')).toHaveClass('min-w-0')
+    expect(screen.getByTestId('chat-split')).toHaveClass('overflow-hidden')
+    const slot = screen.getByTestId('panel-slot')
+    expect(slot).toHaveClass('max-h-[45%]')
+    expect(slot).toHaveClass('md:max-h-none')
+    expect(slot).toHaveClass('md:w-[clamp(280px,35%,420px)]')
+  })
+
+  it('reopens from the rail after a tutor hide; a newer show auto-expands again', async () => {
+    const chat = await chatMock()
+    chat.__resetChat({
+      status: 'ready',
+      messages: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            shownPart('verbs', 'Verb table', '| hablar | to speak |'),
+          ],
+        },
+      ],
+    })
+    renderChat()
+    expect(await screen.findByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'false')
+
+    // Tutor folds the pane: only the rail remains.
+    act(() => {
+      chat.__publishChat({
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              shownPart('verbs', 'Verb table', '# Verbos'),
+              { type: 'data-panel_hidden', id: 'panel_hidden-verbs', data: { panel_id: 'verbs' } },
+            ],
+          },
+        ],
+      })
+    })
+    expect(screen.getByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'true')
+    const rail = screen.getByTestId('panel-rail')
+    expect(rail).toBeVisible()
+
+    // Learner reopens from the rail.
+    fireEvent.click(rail)
+    expect(screen.getByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'false')
+    expect(screen.getByRole('heading', { level: 1, name: 'Verbos' })).toBeVisible()
+
+    // A later panel_shown takes over the UI state and auto-expands/focuses.
+    act(() => {
+      chat.__publishChat({
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              shownPart('verbs', 'Verb table', '# Verbos'),
+              { type: 'data-panel_hidden', id: 'panel_hidden-verbs', data: { panel_id: 'verbs' } },
+              shownPart('menu', 'Carta del día', '**Tacos**'),
+            ],
+          },
+        ],
+      })
+    })
+    expect(screen.getByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'false')
+    expect(screen.getByText('Carta del día')).toBeVisible()
+  })
+
+  it('skips legacy panel_shown payloads whose markdown is not a string', async () => {
+    const chat = await chatMock()
+    chat.__resetChat({
+      status: 'ready',
+      messages: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            { type: 'text', text: 'Legacy payload follows.' },
+            {
+              type: 'data-panel_shown',
+              id: 'panel_shown-legacy',
+              data: {
+                panel: { id: 'legacy', title: 'Old shape', markdown: { text: 'not a string' } },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    renderChat()
+
+    await screen.findByText('Legacy payload follows.')
+    expect(screen.queryByTestId('panel-pane')).toBeNull()
+    expect(screen.queryByTestId('panel-slot')).toBeNull()
+  })
+
+  it('restores a stored panel_shown transcript payload into the same expanded pane', async () => {
+    navigation.search = 'session=session-restore'
+    renderChat()
+
+    expect(await screen.findByTestId('panel-pane')).toHaveAttribute('data-collapsed', 'false')
+    expect(screen.getByText('Restored panel')).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Restaurado' })).toBeVisible()
   })
 })
 

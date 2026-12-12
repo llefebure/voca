@@ -45,20 +45,19 @@ export function PanelPane({
       data-collapsed={collapsed ? 'true' : 'false'}
     >
       {collapsed ? (
-        // The folded rail: full-height, click to reopen.
+        // The folded rail: a full-width 48px horizontal bar below md, and a
+        // 48px vertical rail at md+; clicking anywhere reopens the panel.
         <button
           type="button"
-          className="flex h-full w-11 flex-col items-center gap-3 py-3 text-muted-foreground transition-colors hover:text-foreground"
+          className="flex h-full w-full flex-row items-center gap-3 px-3 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:w-12 md:flex-col md:px-0 md:py-3"
           onClick={onToggleCollapse}
           aria-label="Reopen panel"
+          title="Reopen panel"
           data-testid="panel-rail"
         >
-          <ChevronLeftIcon className="size-4" />
+          <ChevronLeftIcon className="size-4 rotate-90 md:rotate-0" />
           <PanelRightIcon className="size-4 shrink-0" />
-          <span
-            className="text-xs font-medium tracking-wide"
-            style={{ writingMode: 'vertical-rl' }}
-          >
+          <span className="truncate text-xs font-medium tracking-wide md:[writing-mode:vertical-rl]">
             {active?.title ?? 'Panel'}
             {panels.length > 1 ? ` (${panels.length})` : ''}
           </span>
