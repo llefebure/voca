@@ -168,13 +168,17 @@ async function synthWavBlob(
   context: SpeakContext,
 ): Promise<Blob> {
   try {
-    return await speakPipeline(language, text, voice, isCurrent, context)
+    const blob = await speakPipeline(language, text, voice, isCurrent, context)
+    if (!isCurrent()) throw STALE_SPEAK
+    return blob
   } catch (error) {
     // A cancelled call must not re-mint/retry behind a newer owner's back.
     if (error === STALE_SPEAK || !isCurrent()) throw error
     speechDebugLog('pipeline:retry', { ...context })
     resetTtsSession()
-    return speakPipeline(language, text, voice, isCurrent, context)
+    const retried = await speakPipeline(language, text, voice, isCurrent, context)
+    if (!isCurrent()) throw STALE_SPEAK
+    return retried
   }
 }
 
