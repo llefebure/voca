@@ -417,6 +417,49 @@ describe('latest-call-wins playback lifecycle', () => {
     expect(audio.revokeObjectURL).toHaveBeenCalledTimes(2)
     expect(liveAudioElementCount()).toBe(0)
   })
+
+  it('the current element error event releases playback and clears speaking state', async () => {
+    const instance = engineInstance()
+    mocks.getTts.mockResolvedValue(instance)
+
+    const { result } = renderHook(() => useSpeech())
+    await act(async () => {
+      await result.current.speak('m1', 'hola', 'es')
+    })
+    const current = FakeAudio.instances[0]
+    const url = audio.createObjectURL.mock.results[0].value as string
+    expect(result.current.speakingId).toBe('m1')
+
+    act(() => current.emitError())
+
+    expect(result.current.speakingId).toBeNull()
+    expect(current.pause).toHaveBeenCalled()
+    expect(current.load).toHaveBeenCalled()
+    expect(audio.revokeObjectURL).toHaveBeenCalledWith(url)
+    expect(liveAudioElementCount()).toBe(0)
+  })
+
+  it('stop() during playback releases the element and URL immediately', async () => {
+    const instance = engineInstance()
+    mocks.getTts.mockResolvedValue(instance)
+
+    const { result } = renderHook(() => useSpeech())
+    await act(async () => {
+      await result.current.speak('m1', 'hola', 'es')
+    })
+    const current = FakeAudio.instances[0]
+    const url = audio.createObjectURL.mock.results[0].value as string
+
+    act(() => result.current.stop())
+
+    expect(result.current.speakingId).toBeNull()
+    expect(current.pause).toHaveBeenCalled()
+    expect(current.load).toHaveBeenCalled()
+    expect(audio.revokeObjectURL).toHaveBeenCalledWith(url)
+    expect(current.onended).toBeNull()
+    expect(current.onerror).toBeNull()
+    expect(liveAudioElementCount()).toBe(0)
+  })
 })
 
 describe('cross-instance playback arbitration', () => {
