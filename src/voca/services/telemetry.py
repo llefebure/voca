@@ -2,9 +2,10 @@
 
 `configure_telemetry(app)` is called once in `voca.main` at import time, before
 serving. FastAPI request handling, outgoing httpx calls (Neon, Ollama), and
-Pydantic AI agent runs (tutor, session planner, post-session analyst,
-translator) then all appear as spans; Python `logging` records from `voca.*`
-loggers are routed through Logfire too.
+Pydantic AI agent runs (voca-tutor, voca-onboarding, voca-analyst,
+voca-translator) then all appear as spans; each agent declares its stable
+role name at construction. Python `logging` records from `voca.*` loggers are
+routed through Logfire too.
 
 Content capture: Pydantic AI instrumentation records LLM prompt/completion
 content (`include_content=True`), so the conversation text sent to Ollama and
