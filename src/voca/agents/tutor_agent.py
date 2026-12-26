@@ -63,6 +63,8 @@ TUTOR_MEMORY = Memory(
 
 tutor_agent = Agent(
     model=voca_model,
+    # Explicit: inference would use tutor_frames' local parameter name, "agent".
+    name="voca-tutor",
     deps_type=TutorDeps,
     capabilities=[TUTOR_MEMORY, HIDE_WRITE_TOOLS],
     tools=[],

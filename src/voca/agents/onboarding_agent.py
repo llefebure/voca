@@ -46,6 +46,8 @@ ONBOARDING_MEMORY = Memory(store_resolver=resolve_memory_store, namespace=tutor_
 
 onboarding_agent = Agent(
     model=voca_model,
+    # Distinct from the tutor even though both stream through tutor_frames.
+    name="voca-onboarding",
     deps_type=OnboardingDeps,
     capabilities=[ONBOARDING_MEMORY],
     tools=[],

@@ -77,6 +77,9 @@ class PostSessionDeps(TypedDict):
 
 post_session_agent = Agent(
     model=voca_model,
+    # Logfire role name. Never use "session" here: Logfire's default scrubber
+    # redacts that substring from both agent-name attributes.
+    name="voca-analyst",
     deps_type=PostSessionDeps,
     output_type=PostSessionResult,
     # See the planner: extra output retries for the rare schema slip.

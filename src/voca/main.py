@@ -342,6 +342,7 @@ class TranslationResponse(BaseModel):
 
 translator_agent = Agent(
     model=voca_model,
+    name="voca-translator",
     instructions="You are a professional translator. Return ONLY the translation, nothing else.",
 )
 

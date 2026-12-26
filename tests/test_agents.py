@@ -6,6 +6,7 @@ DB callbacks. Static prompt prose lives in src/voca/prompts/**.md — rule-block
 assertions read it via `voca.prompts.load`.
 """
 
+import ast
 import asyncio
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -82,6 +83,33 @@ def test_every_prompt_file_resolves_non_empty():
     assert md_files, "no prompt files found"
     for path in md_files:
         assert load(*path.relative_to(_PROMPTS_DIR).parts).strip(), f"empty: {path}"
+
+
+def test_every_agent_construction_declares_an_explicit_name():
+    """Logfire agent identity must never fall back to call-frame inference."""
+    package_root = Path(voca.prompts.__file__).resolve().parent.parent
+    agent_calls = []
+    for path in sorted(package_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "Agent"
+            ):
+                agent_calls.append((path, node))
+
+    assert agent_calls, f"no Agent constructions found under {package_root}"
+    missing_names = []
+    for path, call in agent_calls:
+        name = next((kw.value for kw in call.keywords if kw.arg == "name"), None)
+        if not (
+            isinstance(name, ast.Constant)
+            and isinstance(name.value, str)
+            and name.value.strip()
+        ):
+            missing_names.append(f"{path.relative_to(package_root)}:{call.lineno}")
+    assert not missing_names, f"Agent construction without a literal name=: {missing_names}"
 
 
 # --- Tutor prompts -------------------------------------------------------------------
